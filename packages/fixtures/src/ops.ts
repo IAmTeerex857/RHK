@@ -322,8 +322,8 @@ export const timeOff: TimeOff[] = [
 
 export const courses: Course[] = [
   { id: "co-1", title: "Check-on, check-off and the empty-van check", minutes: 18, lessons: 5, required: true, status: "approved", assigned: 5, completed: 5, summary: "Every child is tapped on and off. The route can't close until the van is walked end to end." },
-  { id: "co-2", title: "Home drop-off and approved adults", minutes: 12, lessons: 4, required: true, status: "approved", assigned: 5, completed: 4, summary: "Who may receive a child, how to confirm them, and what to do when nobody is there." },
-  { id: "co-3", title: "Medical alerts: allergies, asthma and EpiPens", minutes: 22, lessons: 6, required: true, status: "approved", assigned: 5, completed: 4, summary: "Reading a child's medical note, using an EpiPen, and when to call 911 first." },
+  { id: "co-2", title: "Home drop-off and approved adults", minutes: 14, lessons: 5, required: true, status: "approved", assigned: 5, completed: 4, summary: "Who may receive a child, how to confirm them, and what to do when nobody is there." },
+  { id: "co-3", title: "Medical notes and when to call 911", minutes: 12, lessons: 5, required: true, status: "approved", assigned: 5, completed: 4, summary: "Reading a child's medical note, spotting when a child needs help, calling 911, then telling the office." },
   { id: "co-4", title: "Emergencies and incident reports", minutes: 15, lessons: 5, required: true, status: "approved", assigned: 5, completed: 3, summary: "Breakdowns, crashes and behaviour incidents: what to do, in order, and how to report." },
   { id: "co-5", title: "Defensive driving refresher", minutes: 30, lessons: 7, required: true, status: "draft", assigned: 0, completed: 0, summary: "School zones, bus stops, weather and following distance with children on board." },
 ];

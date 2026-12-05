@@ -1,92 +1,99 @@
 "use client";
 
-import Link from "next/link";
 import { useState } from "react";
-import { BadgeCheck, Bus, Clock3, Gauge, IdCard, LogOut, Phone, Timer } from "lucide-react";
-import { NOW, OFFICE, shifts } from "@rhk/fixtures";
-import { Avatar } from "@rhk/ui/components/avatar";
+import { Bus, CalendarDays, Clock3, Gauge } from "lucide-react";
+import { addDays, fmtDate, fmtDay, fmtTime, hoursBetween, mondayOf, plural, slotLabel, weekdayShort, WEEKDAYS } from "@rhk/data";
+import { useData } from "@rhk/data/context";
 import { Badge } from "@rhk/ui/components/badge";
 import { EmptyState, Stat } from "@rhk/ui/components/blocks";
-import { Button } from "@rhk/ui/components/button";
-import { Card, CardHeader, Row } from "@rhk/ui/components/card";
+import { Card, CardHeader } from "@rhk/ui/components/card";
 import { BarChart } from "@rhk/ui/components/charts";
-import { Switch } from "@rhk/ui/components/controls";
+import { Tabs } from "@rhk/ui/components/segmented";
 import { DataTable } from "@rhk/ui/components/table";
 import { PageHeader } from "@rhk/ui/shell/app-shell";
-import { me, useRun, van } from "./run-store";
 
-const toMinutes = (t: string) => {
-  const [hm, ap] = t.split(" ");
-  const [h, m] = hm.split(":").map(Number);
-  return ((h % 12) + (ap === "PM" ? 12 : 0)) * 60 + m;
-};
+type Week = "this" | "last";
 
 export function HoursView() {
-  const run = useRun();
-  const [notes, setNotes] = useState({ office: true, changes: true, training: true });
+  const d = useData();
+  const [week, setWeek] = useState<Week>("this");
+  const monday = mondayOf(d.today);
+  const from = week === "this" ? monday : addDays(monday, -7);
+  const to = addDays(from, 4);
 
-  /* Today's afternoon row follows the live run: on the clock until the driver clocks out. */
-  const rows = shifts
-    .filter((s) => s.driverId === me.id)
-    .map((s) => {
-      if (s.date !== NOW.short || s.slot !== "pm") return s;
-      if (!run.clockIn) return { ...s, in: "Not yet", out: undefined, hours: 0, miles: 0 };
-      if (run.clockOut) return { ...s, in: run.clockIn, out: run.clockOut, hours: (toMinutes(run.clockOut) - toMinutes(run.clockIn)) / 60, miles: run.odoEnd && run.odoStart ? run.odoEnd - run.odoStart : s.miles };
-      return { ...s, in: run.clockIn };
-    })
-    .reverse();
+  /* Open shifts count up to now so today's run shows while it's still on the clock. */
+  const now = new Date().toISOString();
+  const mine = d.shifts
+    .filter((s) => s.driverId === d.me.id && s.date >= from && s.date <= to)
+    .map((s) => ({ ...s, hours: s.out ? s.hours : hoursBetween(s.in, now) }))
+    .sort((a, b) => (a.date === b.date ? (a.slot === "am" ? -1 : 1) : a.date.localeCompare(b.date)));
 
-  const total = rows.reduce((n, s) => n + s.hours, 0);
-  const miles = rows.reduce((n, s) => n + s.miles, 0);
-  const byDay = ["Mon", "Tue", "Wed", "Thu", "Fri"].map((d) => ({
-    label: d,
-    value: Number(rows.filter((s) => s.date.startsWith(d)).reduce((n, s) => n + s.hours, 0).toFixed(2)),
-  }));
+  const total = mine.reduce((n, s) => n + s.hours, 0);
+  const miles = mine.reduce((n, s) => n + (s.miles ?? 0), 0);
+  const lastWeekTotal = d.shifts
+    .filter((s) => s.driverId === d.me.id && s.date >= addDays(monday, -7) && s.date <= addDays(monday, -3))
+    .reduce((n, s) => n + s.hours, 0);
+  const byDay = WEEKDAYS.map((wd, i) => {
+    const iso = addDays(from, i);
+    return { label: weekdayShort[wd], value: Number(mine.filter((s) => s.date === iso).reduce((n, s) => n + s.hours, 0).toFixed(2)) };
+  });
+  const openShift = mine.some((s) => !s.out);
 
   return (
     <>
-      <PageHeader title="Hours" description="Clocked per run, morning and afternoon. The office sends them to payroll every Friday evening." />
+      <PageHeader title="Hours" description="Clocked per run, morning and afternoon. Tell the office if a time looks wrong." />
+      <Tabs
+        className="mb-4"
+        value={week}
+        onChange={setWeek}
+        options={[
+          { value: "this", label: "This week" },
+          { value: "last", label: "Last week" },
+        ]}
+      />
 
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
-        <Card>
-          <Stat icon={<Clock3 />} iconTone="blue" label="This week" value={total.toFixed(1)} unit="h" note={NOW.week} />
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-3">
+        <Card className="col-span-2 lg:col-span-1">
+          <Stat
+            icon={<Clock3 />}
+            iconTone="blue"
+            label="Hours"
+            value={total.toFixed(1)}
+            unit="h"
+            note={week === "this" ? `${fmtDate(from)} to ${fmtDate(to)} · ${lastWeekTotal.toFixed(1)}h last week` : `${fmtDate(from)} to ${fmtDate(to)}`}
+          />
         </Card>
         <Card>
-          <Stat icon={<Bus />} iconTone="yellow" label="Runs" value={rows.filter((r) => r.hours > 0).length} note="of 10 scheduled" />
+          <Stat icon={<Bus />} iconTone="yellow" label="Runs" value={mine.length} note={openShift ? "One still open" : "Clocked in and out"} />
         </Card>
         <Card>
-          <Stat icon={<Gauge />} iconTone="orange" label="Miles" value={miles.toFixed(0)} unit="mi" note={van.name} />
-        </Card>
-        <Card>
-          <Stat icon={<Timer />} iconTone="green" label="On time" value={Math.round(me.onTimeRate * 100)} unit="%" note="this term" />
+          <Stat icon={<Gauge />} iconTone="orange" label="Miles" value={miles.toLocaleString()} unit="mi" note="From odometer readings" />
         </Card>
 
-        <Card className="col-span-2 lg:col-span-4">
-          <CardHeader title="Hours by day" subtitle="Both runs added together · today is still open" actions={<span className="mono-label text-ink-muted">Hours</span>} />
-          <BarChart className="mt-8" height={170} data={byDay} format={(v) => `${v.toFixed(1)}h`} />
+        <Card className="col-span-2 lg:col-span-3">
+          <CardHeader title="Hours by day" subtitle={openShift ? "Both runs added together · today is still open" : "Both runs added together"} icon={<CalendarDays className="size-4" />} />
+          <BarChart className="mt-8" height={170} data={byDay} highlightLast={false} format={(v) => `${v.toFixed(1)}h`} />
         </Card>
 
-        <Card flush className="col-span-2 lg:col-span-4">
+        <Card flush className="col-span-2 lg:col-span-3">
           <div className="p-5 pb-3">
-            <CardHeader title="Clock records" subtitle="Tell the office if a time looks wrong. They fix it and it shows in the change history." />
+            <CardHeader title="Clock records" subtitle="If the office fixes a time, the change shows in their change history." />
           </div>
           <DataTable
             dense
-            rows={rows}
-            empty={<EmptyState title="No shifts this week" body="Clock in for a run and it shows up here." />}
-            rowKey={(s) => s.id}
+            rows={mine}
+            empty={<EmptyState title={week === "this" ? "No runs yet this week" : "No runs last week"} body="Clock in for a run and it shows up here." />}
+            rowKey={(s) => s.runId}
             columns={[
-              { key: "date", header: "Day", cell: (s) => <span className="whitespace-nowrap">{s.date.replace(", ", " · ")}</span> },
-              { key: "slot", header: "Run", cell: (s) => (s.slot === "am" ? "Morning" : "Afternoon") },
-              { key: "in", header: "In", cell: (s) => <span className={s.in === "Not yet" ? "text-ink-muted" : "font-mono text-[13px] tabular"}>{s.in}</span>, hideBelow: "sm" },
+              { key: "date", header: "Day", cell: (s) => <span className="whitespace-nowrap">{fmtDay(s.date)}</span> },
+              { key: "slot", header: "Run", cell: (s) => `${slotLabel[s.slot]}${d.getRoute(s.routeId) ? ` · ${d.getRoute(s.routeId)!.name}` : ""}` },
+              { key: "in", header: "In", cell: (s) => <span className="font-mono text-[13px] tabular">{fmtTime(s.in)}</span>, hideBelow: "sm" },
               {
                 key: "out",
                 header: "Out",
                 cell: (s) =>
                   s.out ? (
-                    <span className="font-mono text-[13px] tabular">{s.out}</span>
-                  ) : s.in === "Not yet" ? (
-                    <span className="text-ink-muted">Not yet</span>
+                    <span className="font-mono text-[13px] tabular">{fmtTime(s.out)}</span>
                   ) : (
                     <Badge tone="info" dot>
                       On the clock
@@ -94,39 +101,16 @@ export function HoursView() {
                   ),
                 hideBelow: "sm",
               },
-              { key: "miles", header: "Miles", align: "right", cell: (s) => <span className="font-mono text-[13px] tabular">{s.miles ? s.miles.toFixed(1) : "0.0"}</span>, hideBelow: "md" },
-              { key: "hours", header: "Hours", align: "right", cell: (s) => <span className="font-mono text-[13px] font-medium tabular">{s.out ? s.hours.toFixed(2) : <span className="text-ink-muted">Open</span>}</span> },
+              { key: "miles", header: "Miles", align: "right", cell: (s) => <span className="font-mono text-[13px] tabular">{s.miles == null ? "–" : s.miles.toLocaleString()}</span>, hideBelow: "md" },
+              {
+                key: "hours",
+                header: "Hours",
+                align: "right",
+                cell: (s) => <span className="font-mono text-[13px] font-medium tabular">{s.out ? s.hours.toFixed(2) : <span className="text-ink-muted">Open</span>}</span>,
+              },
             ]}
           />
-        </Card>
-
-        <Card className="col-span-2">
-          <div className="flex items-center gap-3.5">
-            <Avatar seed={me.id} name={me.name} size={52} status="online" />
-            <div className="min-w-0">
-              <p className="text-[16px] font-medium">{me.name}</p>
-              <p className="truncate text-[14px] text-ink-muted">{me.email}</p>
-            </div>
-          </div>
-          <div className="mt-4">
-            <Row label={<span className="inline-flex items-center gap-2"><Bus className="size-4" /> Van</span>} value={`${van.name} · ${van.plate}`} />
-            <Row label={<span className="inline-flex items-center gap-2"><IdCard className="size-4" /> License expires</span>} value={me.licenseExpires} />
-            <Row label={<span className="inline-flex items-center gap-2"><BadgeCheck className="size-4" /> Training</span>} value={`${me.trainingDone} of ${me.trainingTotal} done`} />
-            <Row label={<span className="inline-flex items-center gap-2"><Phone className="size-4" /> Office</span>} value={<a href={`tel:${OFFICE.phone}`} className="hover:underline">{OFFICE.phone}</a>} />
-          </div>
-          <Button variant="outline" size="sm" className="mt-4" href="/sign-in" linkAs={Link} icon={<LogOut className="size-4" />}>
-            Sign out
-          </Button>
-        </Card>
-
-        <Card className="col-span-2">
-          <CardHeader title="Notifications" subtitle="Route changes and emergencies always come through." />
-          <div className="mt-5 flex flex-col gap-5">
-            <Switch checked disabled onChange={() => {}} label="Route changes and absences" description="Always on" />
-            <Switch checked={notes.office} onChange={(v) => setNotes((n) => ({ ...n, office: v }))} label="Messages from the office" />
-            <Switch checked={notes.changes} onChange={(v) => setNotes((n) => ({ ...n, changes: v }))} label="Time off and schedule updates" />
-            <Switch checked={notes.training} onChange={(v) => setNotes((n) => ({ ...n, training: v }))} label="New training" />
-          </div>
+          {mine.length ? <p className="border-t border-line px-5 py-3 text-right text-[13px] text-ink-muted">{plural(mine.length, "run")} · {total.toFixed(2)} hours</p> : null}
         </Card>
       </div>
     </>

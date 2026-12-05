@@ -6,3 +6,10 @@ node_modules
 .claude
 docs/PLAN.md
 rush-hour-kids-app-prd.md
+
+# never upload local secrets
+.env
+.env*.local
+**/.env
+**/.env*.local
+.env.secrets.local

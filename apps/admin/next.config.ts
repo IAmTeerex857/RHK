@@ -1,10 +1,9 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  cacheComponents: true,
   devIndicators: false,
-  partialPrefetching: true,
-  transpilePackages: ["@rhk/ui", "@rhk/fixtures"],
+  transpilePackages: ["@rhk/ui", "@rhk/data"],
+  env: { NEXT_PUBLIC_RHK_APP: "admin" },
   turbopack: {
     rules: {
       "*.css": {

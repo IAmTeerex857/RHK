@@ -1,4 +1,4 @@
-import type { ApplicationStatus, ChildStatus, Incident, InvoiceStatus } from "@rhk/fixtures";
+import type { ApplicationStatus, ChildStatus, Incident, InvoiceStatus } from "@rhk/data";
 import { Badge, type Tone } from "@rhk/ui/components/badge";
 
 export const applicationStatus: Record<ApplicationStatus, { label: string; tone: Tone; step: number }> = {
@@ -32,7 +32,7 @@ export const incidentStatus: Record<Incident["status"], { label: string; tone: T
 };
 
 export function StatusBadge({ map, value }: { map: Record<string, { label: string; tone: Tone }>; value: string }) {
-  const s = map[value];
+  const s = map[value] ?? { label: value, tone: "neutral" as Tone };
   return (
     <Badge tone={s.tone} dot>
       {s.label}

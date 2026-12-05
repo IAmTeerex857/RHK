@@ -1,14 +1,13 @@
 import type { Metadata } from "next";
-import { applications } from "@rhk/fixtures";
+import { loadFeeApplication } from "@rhk/data/public-actions";
 import { FeeView } from "@/components/fee-view";
 
-export const metadata: Metadata = { title: "Application fee" };
+export const metadata: Metadata = { title: "Application fee", robots: { index: false } };
+export const dynamic = "force-dynamic";
 
-export function generateStaticParams() {
-  return applications.filter((a) => a.feeRequestedOn).map((a) => ({ ref: a.ref }));
-}
-
+/* The link the office emails once a route has room. `ref` is the application's private fee token. */
 export default async function Page({ params }: { params: Promise<{ ref: string }> }) {
   const { ref } = await params;
-  return <FeeView reference={ref} />;
+  const app = await loadFeeApplication(ref);
+  return <FeeView token={ref} app={app} />;
 }

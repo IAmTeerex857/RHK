@@ -1,8 +1,8 @@
 "use client";
 
 /*
- * Contact form. Sends from the page (docs/PLAN.md §6). The request to the backend (Resend) is
- * wired in with the backend; until then the send is simulated so the states can be reviewed.
+ * Contact form. Posts to /api/contact, which puts the message in the office app and emails the
+ * office when an office address is set.
  */
 
 import { useState } from "react";
@@ -17,8 +17,10 @@ export function ContactForm() {
   const [f, setF] = useState({ name: "", phone: "", email: "", topic: topics[0], message: "" });
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [state, setState] = useState<"idle" | "sending" | "sent">("idle");
+  const [sendError, setSendError] = useState("");
+  const [trap, setTrap] = useState("");
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     const er: Record<string, string> = {};
     if (!f.name.trim()) er.name = "Please tell us your name.";
@@ -27,8 +29,20 @@ export function ContactForm() {
     setErrors(er);
     if (Object.keys(er).length) return;
     setState("sending");
-    // TODO: POST to the backend, which emails the office through Resend.
-    setTimeout(() => setState("sent"), 900);
+    setSendError("");
+    try {
+      const res = await fetch("/api/contact", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...f, company: trap }) });
+      const out = (await res.json().catch(() => null)) as { ok: boolean; message?: string } | null;
+      if (!res.ok || !out?.ok) {
+        setSendError(out?.message ?? `That didn't send. Try again, or call ${contact.phone}.`);
+        setState("idle");
+        return;
+      }
+      setState("sent");
+    } catch {
+      setSendError(`We couldn't reach the office. Check your connection, or call ${contact.phone}.`);
+      setState("idle");
+    }
   };
 
   if (state === "sent") {
@@ -60,7 +74,7 @@ export function ContactForm() {
   }
 
   return (
-    <form onSubmit={submit} noValidate className="rounded-3xl border border-line bg-card p-6 shadow-float md:p-9">
+    <form onSubmit={(e) => void submit(e)} noValidate className="relative rounded-3xl border border-line bg-card p-6 shadow-float md:p-9">
       <h2 className="font-display text-[26px] font-semibold tracking-[-0.03em]">Send us a message</h2>
       <p className="mt-1.5 text-[15px] text-ink-soft">The office replies by phone or email, whichever you give us.</p>
       <fieldset className="mt-6">
@@ -89,6 +103,12 @@ export function ContactForm() {
         <Field label="Email" type="email" autoComplete="email" icon={<Mail className="size-4" />} value={f.email} onChange={(e) => setF((x) => ({ ...x, email: e.target.value }))} />
         <TextArea className="sm:col-span-2" label="Your message" value={f.message} onChange={(e) => setF((x) => ({ ...x, message: e.target.value }))} error={errors.message} />
       </div>
+      <input type="text" name="company" tabIndex={-1} autoComplete="off" aria-hidden value={trap} onChange={(e) => setTrap(e.target.value)} className="absolute -left-[9999px] size-px opacity-0" />
+      {sendError ? (
+        <p role="alert" className="mt-5 rounded-xl border border-coral/30 bg-coral-soft/50 px-4 py-3 text-[14px] font-medium text-ink">
+          {sendError}
+        </p>
+      ) : null}
       <div className="mt-6">
         <Button type="submit" icon={<Send className="size-4" />} disabled={state === "sending"}>
           {state === "sending" ? "Sending…" : "Send message"}

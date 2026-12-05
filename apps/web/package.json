@@ -10,7 +10,9 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@rhk/data": "workspace:*",
     "@rhk/ui": "workspace:*",
+    "@supabase/supabase-js": "^2.120.0",
     "border-beam": "^1.4.1",
     "clsx": "^2.1.1",
     "liquid-gooey": "^0.2.2",

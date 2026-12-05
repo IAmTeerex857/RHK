@@ -1,27 +1,49 @@
 "use client";
 
-import { useState } from "react";
-import { Phone } from "lucide-react";
-import { announcements, conversations, OFFICE, staff } from "@rhk/fixtures";
-import { AvatarStack } from "@rhk/ui/components/avatar";
+import { useEffect, useState } from "react";
+import { MessagesSquare, Phone } from "lucide-react";
+import { fmtWhen } from "@rhk/data";
+import { rpc } from "@rhk/data/actions";
+import { useAction, useData } from "@rhk/data/context";
 import { Badge } from "@rhk/ui/components/badge";
+import { EmptyState } from "@rhk/ui/components/blocks";
 import { Card } from "@rhk/ui/components/card";
 import { Composer, Thread, type ChatMessage } from "@rhk/ui/components/chat";
 import { Tabs } from "@rhk/ui/components/segmented";
+import { toast } from "@rhk/ui/components/toast";
 import { PageHeader } from "@rhk/ui/shell/app-shell";
-import { me, nowLabel } from "./run-store";
 
-const conv = conversations.find((c) => c.with.id === me.id)!;
-const seedFor = (author: string) => staff.find((s) => s.name.startsWith(author))?.id ?? author;
 const quick = ["On my way", "At school, waiting on dismissal", "Running about 10 minutes late", "All riders home"];
 
 export function MessagesView() {
+  const d = useData();
+  const { run, pending } = useAction();
   const [tab, setTab] = useState<"office" | "news">("office");
-  const [thread, setThread] = useState<ChatMessage[]>(
-    conv.messages.map((m) => ({ id: m.id, mine: m.from === "driver", author: m.author, seed: m.from === "driver" ? me.id : seedFor(m.author), body: m.body, at: m.at.replace("Today, ", "") })),
-  );
-  const send = (body: string, images?: string[]) => setThread((t) => [...t, { id: `n-${Date.now()}`, mine: true, author: me.name, seed: me.id, body, images, at: nowLabel() }]);
-  const driverNews = announcements.filter((a) => a.audience === "Everyone" || a.audience.startsWith("Pine Ridge"));
+  const conv = d.conversations.find((c) => c.driverId === d.me.id);
+  const unreadNews = d.announcements.filter((a) => !a.read);
+
+  useEffect(() => {
+    if (tab === "office" && conv?.unread) void rpc("mark_conversation_read", { p_conversation: conv.id });
+  }, [tab, conv?.id, conv?.unread]);
+  useEffect(() => {
+    if (tab !== "news") return;
+    for (const a of unreadNews) void rpc("mark_announcement_read", { p_announcement: a.id });
+  }, [tab, unreadNews.map((a) => a.id).join(",")]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const thread: ChatMessage[] = (conv?.messages ?? []).map((m) => ({
+    id: m.id,
+    mine: m.side === "driver",
+    author: m.side === "driver" ? d.me.name : m.author,
+    seed: m.side === "driver" ? d.me.id : m.author,
+    body: m.body,
+    at: fmtWhen(m.at),
+  }));
+
+  const send = (body: string) =>
+    void run(async () => {
+      const r = await rpc("send_message", conv ? { p_body: body, p_conversation: conv.id } : { p_body: body });
+      if (!r.ok) toast("That didn't send", { body: r.message, tone: "bad" });
+    });
 
   return (
     <>
@@ -31,20 +53,22 @@ export function MessagesView() {
         value={tab}
         onChange={setTab}
         options={[
-          { value: "office", label: "Office" },
-          { value: "news", label: "Announcements", count: driverNews.length },
+          { value: "office", label: "Office", count: conv?.unread || undefined },
+          { value: "news", label: "Announcements", count: unreadNews.length || undefined },
         ]}
       />
       {tab === "office" ? (
         <Card flush className="flex h-[calc(100dvh-380px)] min-h-[420px] flex-col overflow-hidden lg:h-[calc(100dvh-300px)] lg:min-h-[480px]">
           <div className="flex items-center gap-3 border-b border-line px-4 py-3">
-            <AvatarStack people={staff.map((s) => ({ seed: s.id, name: s.name }))} size={30} />
+            <span className="grid size-[30px] shrink-0 place-items-center rounded-full bg-raised text-ink-soft">
+              <MessagesSquare className="size-4" />
+            </span>
             <div className="min-w-0 flex-1">
               <p className="text-[15px] font-medium">Rush Hour Kids office</p>
-              <p className="truncate text-[13px] text-ink-muted">{staff.map((s) => s.name.split(" ")[0]).join(", ")} · the office team</p>
+              <p className="truncate text-[13px] text-ink-muted">Answered during office hours. Call for anything urgent.</p>
             </div>
             <a
-              href={`tel:${OFFICE.phone}`}
+              href={`tel:${d.settings.officePhone}`}
               aria-label="Call the office"
               title="Call the office"
               className="grid size-8 shrink-0 place-items-center rounded-full border border-line bg-card text-ink shadow-subtle transition-colors hover:bg-raised"
@@ -53,7 +77,11 @@ export function MessagesView() {
             </a>
           </div>
           <div className="min-h-0 flex-1 overflow-y-auto bg-canvas/50 px-4 py-5">
-            <Thread messages={thread} />
+            {thread.length ? (
+              <Thread messages={thread} />
+            ) : (
+              <EmptyState className="py-10" icon={<MessagesSquare />} title="No messages yet" body="Questions about a stop, a rider or your hours go here. The office sees them right away." />
+            )}
           </div>
           <div className="border-t border-line p-3">
             <div className="scrollbar-none -mx-3 mb-2.5 flex gap-2 overflow-x-auto px-3">
@@ -61,27 +89,32 @@ export function MessagesView() {
                 <button
                   key={q}
                   type="button"
+                  disabled={pending}
                   onClick={() => send(q)}
-                  className="h-8 shrink-0 rounded-full border border-line-strong bg-card px-3 text-[13px] text-ink-soft transition-colors hover:bg-raised hover:text-ink"
+                  className="h-8 shrink-0 rounded-full border border-line-strong bg-card px-3 text-[13px] text-ink-soft transition-colors hover:bg-raised hover:text-ink disabled:opacity-50"
                 >
                   {q}
                 </button>
               ))}
             </div>
-            <Composer placeholder="Message the office…" onSend={send} />
+            <Composer placeholder="Message the office…" allowImages={false} disabled={pending} onSend={send} />
           </div>
+        </Card>
+      ) : d.announcements.length === 0 ? (
+        <Card>
+          <EmptyState icon={<MessagesSquare />} title="No announcements" body="When the office sends news to drivers, it shows up here." />
         </Card>
       ) : (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          {driverNews.map((a) => (
+          {d.announcements.map((a) => (
             <Card key={a.id}>
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-3">
                 <Badge tone="info">{a.audience}</Badge>
-                <span className="text-[13px] text-ink-muted">{a.sentAt}</span>
+                <span className="text-[13px] text-ink-muted">{fmtWhen(a.sentAt)}</span>
               </div>
               <h3 className="mt-4 font-display text-[18px] font-medium tracking-[-0.02em]">{a.title}</h3>
-              <p className="mt-2 text-[14px] text-ink-soft">{a.body}</p>
-              <p className="mt-4 text-[13px] text-ink-muted">From {a.sentBy}</p>
+              <p className="mt-2 whitespace-pre-line text-[14px] text-ink-soft">{a.body}</p>
+              {a.sentBy ? <p className="mt-4 text-[13px] text-ink-muted">From {a.sentBy}</p> : null}
             </Card>
           ))}
         </div>

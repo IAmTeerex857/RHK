@@ -1,8 +1,10 @@
 "use client";
 
-import { useState } from "react";
-import { Camera, Fuel, Gauge, Plus, Wrench } from "lucide-react";
-import { drivers, vans, type Van } from "@rhk/fixtures";
+import { useMemo, useState } from "react";
+import { Fuel, Gauge, Pencil, Plus, Truck, Wrench } from "lucide-react";
+import { fmtDate, fmtWhen, money, todayISO, type Van } from "@rhk/data";
+import { useData } from "@rhk/data/context";
+import { save } from "@rhk/data/actions";
 import { Avatar } from "@rhk/ui/components/avatar";
 import { Badge } from "@rhk/ui/components/badge";
 import { EmptyState } from "@rhk/ui/components/blocks";
@@ -18,54 +20,88 @@ import { PageHeader } from "@rhk/ui/shell/app-shell";
 
 const vanStatus = {
   in_service: { label: "In service", tone: "good" as const },
-  inspection_due: { label: "Inspection overdue", tone: "bad" as const },
+  inspection_due: { label: "Inspection due", tone: "bad" as const },
   maintenance: { label: "In the shop", tone: "warn" as const },
 };
 
-const log = [
-  { id: "l1", date: "Today, 6:24 AM", van: "Van 2", who: "Marcus Bell", kind: "Pre-trip check", detail: "All 14 items OK", odometer: 39858 },
-  { id: "l2", date: "Today, 6:20 AM", van: "Van 4", who: "Keisha Grant", kind: "Fuel", detail: "12.4 gal · $38.70 · Kroger, Hwy 78", odometer: 22301 },
-  { id: "l3", date: "Today, 6:18 AM", van: "Van 1", who: "Denise Howard", kind: "Pre-trip check", detail: "Rear seatbelt row 3 sticky, reported", odometer: 48177 },
-  { id: "l4", date: "Yesterday", van: "Van 3", who: "Tony Alvarez", kind: "Pre-trip check", detail: "Skipped: inspection overdue reminder", odometer: 61470 },
-  { id: "l5", date: "Nov 18", van: "Van 4", who: "Shop", kind: "Inspection", detail: "Passed · brakes 70%", odometer: 22102 },
-];
-
 const serviceKinds = ["Inspection", "Oil change", "Tires", "Brakes", "Repair", "Other"];
 
+type LogRow = { id: string; at: string; vanId: string; who: string; kind: string; detail: string; bad: boolean; odometer: number | null };
+
+const blankVan = { id: "", name: "", plate: "", seats: "", odometer: "", status: "in_service" as Van["status"], next: "", notes: "" };
+
 export function FleetView() {
-  const [fleet, setFleet] = useState<Van[]>(vans);
-  const [entries, setEntries] = useState(log);
+  const d = useData();
+  const { vans, drivers, checks, service } = d;
   const [dialog, setDialog] = useState<null | "service" | "van">(null);
-  const [svc, setSvc] = useState({ van: vans[0].id, kind: "Inspection", odometer: "", detail: "" });
-  const [nv, setNv] = useState({ name: `Van ${vans.length + 1}`, plate: "", seats: "14", odometer: "" });
+  const [svc, setSvc] = useState({ van: "", kind: "Inspection", odometer: "", cost: "", detail: "" });
+  const [nv, setNv] = useState(blankVan);
   const [err, setErr] = useState<string | undefined>();
+  const [busy, setBusy] = useState(false);
   const close = () => {
     setDialog(null);
     setErr(undefined);
   };
 
-  const saveService = () => {
-    const van = fleet.find((v) => v.id === svc.van)!;
-    const odo = Number(svc.odometer.replace(/\D/g, ""));
-    if (!odo) return setErr("Enter the odometer reading.");
-    if (odo < van.mileage) return setErr(`${van.name} already shows ${van.mileage.toLocaleString()} mi.`);
-    setEntries((e) => [{ id: `l${Date.now()}`, date: "Just now", van: van.name, who: "Office", kind: svc.kind, detail: svc.detail || "Logged by the office", odometer: odo }, ...e]);
-    setFleet((f) => f.map((v) => (v.id === van.id ? { ...v, mileage: odo, ...(svc.kind === "Inspection" ? { status: "in_service" as const, lastInspection: "today" } : {}) } : v)));
+  const entries: LogRow[] = useMemo(
+    () =>
+      [
+        ...checks.map((c) => {
+          const failed = Object.entries(c.items).filter(([, ok]) => !ok).map(([k]) => k);
+          return {
+            id: c.id,
+            at: c.at,
+            vanId: c.vanId,
+            who: d.getDriver(c.driverId)?.name ?? "Driver",
+            kind: c.fuelGallons ? "Check + fuel" : "Pre-trip check",
+            detail: [c.passed ? `All ${Object.keys(c.items).length} items OK` : `Failed: ${failed.join(", ") || "see notes"}`, c.fuelGallons ? `${c.fuelGallons} gal${c.fuelCost ? ` · ${money(c.fuelCost)}` : ""}` : null, c.notes || null].filter(Boolean).join(" · "),
+            bad: !c.passed,
+            odometer: c.odometer,
+          };
+        }),
+        ...service.map((s) => ({ id: s.id, at: `${s.date}T12:00:00`, vanId: s.vanId, who: "Office", kind: s.kind, detail: [s.notes || "Logged by the office", s.cost != null ? money(s.cost) : null].filter(Boolean).join(" · "), bad: false, odometer: s.odometer })),
+      ].sort((a, b) => b.at.localeCompare(a.at)),
+    [checks, service, d],
+  );
+
+  const saveService = async () => {
+    const van = d.getVan(svc.van || vans[0]?.id);
+    if (!van) return setErr("Add a van first.");
+    const odo = svc.odometer ? Number(svc.odometer.replace(/\D/g, "")) : null;
+    if (odo != null && odo < van.mileage) return setErr(`${van.name} already shows ${van.mileage.toLocaleString()} mi.`);
+    setBusy(true);
+    const r = await save("van_service", { van_id: van.id, kind: svc.kind, odometer: odo, cost: svc.cost ? Number(svc.cost) : null, notes: svc.detail.trim(), created_by: d.me.id });
+    if (r.ok) {
+      await save(
+        "vans",
+        {
+          ...(odo != null ? { mileage: odo } : {}),
+          ...(svc.kind === "Inspection" ? { status: "in_service", last_inspection: todayISO() } : {}),
+        },
+        van.id,
+      );
+    }
+    setBusy(false);
+    if (!r.ok) return setErr(r.message);
     toast(`${svc.kind} logged for ${van.name}`);
-    setSvc((x) => ({ ...x, odometer: "", detail: "" }));
+    setSvc((x) => ({ ...x, odometer: "", cost: "", detail: "" }));
     close();
   };
 
-  const saveVan = () => {
-    if (!nv.name.trim() || !nv.plate.trim()) return setErr("A name and a plate are needed.");
+  const saveVan = async () => {
+    if (!nv.name.trim()) return setErr("Give the van a name, like Van 1.");
     const seats = Number(nv.seats);
     if (!seats || seats < 1) return setErr("Enter the number of seats for children.");
-    setFleet((f) => [
-      ...f,
-      { id: `v${Date.now()}`, name: nv.name.trim(), plate: nv.plate.trim().toUpperCase(), capacity: seats, mileage: Number(nv.odometer.replace(/\D/g, "")) || 0, status: "in_service", nextService: "Not set", fuelLevel: 1, lastInspection: "not yet" },
-    ]);
-    toast(`${nv.name.trim()} added`, { body: "Assign a driver and a route from Drivers and Routes." });
-    setNv({ name: `Van ${fleet.length + 2}`, plate: "", seats: "14", odometer: "" });
+    setBusy(true);
+    const r = await save(
+      "vans",
+      { name: nv.name.trim(), plate: nv.plate.trim().toUpperCase(), capacity: seats, mileage: Number(nv.odometer.replace(/\D/g, "")) || 0, status: nv.status, next_service: nv.next || null, notes: nv.notes.trim() },
+      nv.id || undefined,
+    );
+    setBusy(false);
+    if (!r.ok) return setErr(r.message);
+    toast(nv.id ? `${nv.name.trim()} saved` : `${nv.name.trim()} added`, { body: nv.id ? undefined : "Put it on a route from Routes, and give it a driver from Drivers." });
+    setNv(blankVan);
     close();
   };
 
@@ -73,84 +109,132 @@ export function FleetView() {
     <>
       <PageHeader
         title="Fleet"
-        description="Daily checks, fuel and mileage come from the driver app. Cameras and van GPS arrive once the Samsara or Motive quote is chosen."
+        description="Daily checks, fuel and mileage come from the driver app. Log shop visits and inspections here."
         actions={
           <>
-            <Button variant="outline" size="sm" icon={<Wrench className="size-4" />} onClick={() => setDialog("service")}>
-              Log service
-            </Button>
-            <Button variant="ink" size="sm" icon={<Plus className="size-4" />} onClick={() => setDialog("van")}>
+            {vans.length ? (
+              <Button variant="outline" size="sm" icon={<Wrench className="size-4" />} onClick={() => setDialog("service")}>
+                Log service
+              </Button>
+            ) : null}
+            <Button
+              variant="ink"
+              size="sm"
+              icon={<Plus className="size-4" />}
+              onClick={() => {
+                setNv({ ...blankVan, name: `Van ${vans.length + 1}` });
+                setDialog("van");
+              }}
+            >
               Add van
             </Button>
           </>
         }
       />
-      <div className="grid grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-4">
-        {fleet.map((v) => {
-          const d = drivers.find((x) => x.vanId === v.id);
-          const s = vanStatus[v.status];
-          return (
-            <Panel
-              key={v.id}
-              title={v.name}
-              meta={v.plate}
-              actions={
-                <Badge tone={s.tone} dot>
-                  {s.label}
-                </Badge>
-              }
-              footer={`${v.capacity} seats · ${v.mileage.toLocaleString()} mi`}
-            >
-              <PanelCard className="flex items-center gap-4">
-                <Ring value={v.fuelLevel} size={64} stroke={6} tone={v.fuelLevel < 0.4 ? "warn" : "good"}>
-                  <span className="font-mono text-[13px] font-medium tabular">{Math.round(v.fuelLevel * 100)}%</span>
-                </Ring>
-                <div className="min-w-0 text-[13px]">
-                  <p className="flex items-center gap-1.5 text-ink-muted">
-                    <Fuel className="size-3.5" /> Fuel at last check
-                  </p>
-                  <p className="mt-1 flex items-center gap-1.5 text-ink-muted">
-                    <Gauge className="size-3.5" /> Next service <span className={v.status === "inspection_due" ? "font-medium text-bad" : "text-ink"}>{v.nextService}</span>
-                  </p>
-                  <p className="mt-1 flex items-center gap-1.5 text-ink-muted">
-                    <Camera className="size-3.5" /> Camera <span className="text-ink">not installed</span>
-                  </p>
-                </div>
-              </PanelCard>
-              <PanelCard className="flex items-center gap-3 py-3.5">
-                {d ? (
-                  <>
-                    <Avatar seed={d.id} name={d.name} size={28} />
-                    <span className="flex-1 truncate text-[14px]">{d.name}</span>
-                    <span className="font-mono text-[12px] text-ink-muted">Checked {v.lastInspection}</span>
-                  </>
-                ) : (
-                  <span className="text-[13px] text-ink-muted">No driver assigned</span>
-                )}
-              </PanelCard>
-            </Panel>
-          );
-        })}
-      </div>
-
-      <Card flush className="mt-4">
-        <div className="p-5 pb-3">
-          <CardHeader title="Checks, fuel and service" subtitle="From the driver app and the shop" />
+      {vans.length ? (
+        <div className="grid grid-cols-1 gap-4 md:grid-cols-2 2xl:grid-cols-4">
+          {vans.map((v) => {
+            const drv = drivers.find((x) => x.vanId === v.id);
+            const s = vanStatus[v.status];
+            const lastCheck = checks.find((c) => c.vanId === v.id);
+            return (
+              <Panel
+                key={v.id}
+                title={v.name}
+                meta={v.plate || "No plate"}
+                actions={
+                  <span className="flex items-center gap-1">
+                    <Badge tone={s.tone} dot>
+                      {s.label}
+                    </Badge>
+                    <Button
+                      variant="ghost"
+                      size="xs"
+                      icon={<Pencil />}
+                      aria-label={`Edit ${v.name}`}
+                      onClick={() => {
+                        setNv({ id: v.id, name: v.name, plate: v.plate, seats: String(v.capacity), odometer: String(v.mileage), status: v.status, next: v.nextService ?? "", notes: v.notes });
+                        setDialog("van");
+                      }}
+                    />
+                  </span>
+                }
+                footer={`${v.capacity} seats · ${v.mileage.toLocaleString()} mi`}
+              >
+                <PanelCard className="flex items-center gap-4">
+                  <Ring value={v.fuelLevel ?? 0} size={64} stroke={6} tone={v.fuelLevel != null && v.fuelLevel < 0.4 ? "warn" : "good"}>
+                    <span className="font-mono text-[13px] font-medium tabular">{v.fuelLevel != null ? `${Math.round(v.fuelLevel * 100)}%` : "–"}</span>
+                  </Ring>
+                  <div className="min-w-0 text-[13px]">
+                    <p className="flex items-center gap-1.5 text-ink-muted">
+                      <Fuel className="size-3.5" /> {v.fuelLevel != null ? "Fuel at last check" : "No fuel reading yet"}
+                    </p>
+                    <p className="mt-1 flex items-center gap-1.5 text-ink-muted">
+                      <Gauge className="size-3.5" /> Next service <span className={v.status === "inspection_due" ? "font-medium text-bad" : "text-ink"}>{v.nextService ? fmtDate(v.nextService) : "Not set"}</span>
+                    </p>
+                    <p className="mt-1 flex items-center gap-1.5 text-ink-muted">
+                      <Wrench className="size-3.5" /> Inspected <span className="text-ink">{v.lastInspection ? fmtDate(v.lastInspection) : "not yet"}</span>
+                    </p>
+                  </div>
+                </PanelCard>
+                <PanelCard className="flex items-center gap-3 py-3.5">
+                  {drv ? (
+                    <>
+                      <Avatar seed={drv.id} name={drv.name} photo={drv.photo} size={28} />
+                      <span className="flex-1 truncate text-[14px]">{drv.name}</span>
+                      <span className="font-mono text-[12px] text-ink-muted">{lastCheck ? `Checked ${fmtWhen(lastCheck.at)}` : "No checks yet"}</span>
+                    </>
+                  ) : (
+                    <span className="text-[13px] text-ink-muted">No driver assigned</span>
+                  )}
+                </PanelCard>
+              </Panel>
+            );
+          })}
         </div>
-        <DataTable
-          rows={entries}
+      ) : (
+        <Card>
+          <EmptyState
+            icon={<Truck />}
+            title="No vans yet"
+            body="Add each van with its plate and how many children it seats. Routes and drivers use them."
+            action={
+              <Button
+                variant="ink"
+                size="sm"
+                icon={<Plus className="size-4" />}
+                onClick={() => {
+                  setNv({ ...blankVan, name: "Van 1" });
+                  setDialog("van");
+                }}
+              >
+                Add van
+              </Button>
+            }
+          />
+        </Card>
+      )}
+
+      {vans.length ? (
+        <Card flush className="mt-4">
+          <div className="p-5 pb-3">
+            <CardHeader title="Checks, fuel and service" subtitle="From the driver app and the shop" />
+          </div>
+          <DataTable
+            rows={entries}
             empty={<EmptyState icon={<Wrench />} title="No checks or service yet" body="Pre-trip checks and fuel come from the driver app. Log shop visits here." />}
-          rowKey={(l) => l.id}
-          columns={[
-            { key: "date", header: "When", cell: (l) => <span className="text-ink-soft">{l.date}</span> },
-            { key: "van", header: "Van", cell: (l) => <span className="font-medium">{l.van}</span> },
-            { key: "kind", header: "Type", cell: (l) => <Badge tone={l.kind === "Fuel" ? "info" : l.kind === "Inspection" ? "lilac" : "neutral"}>{l.kind}</Badge>, hideBelow: "sm" },
-            { key: "detail", header: "Detail", cell: (l) => <span className={l.detail.includes("reported") || l.detail.includes("Skipped") ? "text-bad" : "text-ink-soft"}>{l.detail}</span>, hideBelow: "md" },
-            { key: "who", header: "By", cell: (l) => <span className="text-ink-muted">{l.who}</span>, hideBelow: "lg" },
-            { key: "odo", header: "Odometer", align: "right", cell: (l) => <span className="font-mono tabular">{l.odometer.toLocaleString()}</span>, hideBelow: "lg" },
-          ]}
-        />
-      </Card>
+            rowKey={(l) => l.id}
+            columns={[
+              { key: "date", header: "When", cell: (l) => <span className="text-ink-soft">{fmtWhen(l.at)}</span> },
+              { key: "van", header: "Van", cell: (l) => <span className="font-medium">{d.getVan(l.vanId)?.name ?? ""}</span> },
+              { key: "kind", header: "Type", cell: (l) => <Badge tone={l.kind.includes("fuel") ? "info" : l.kind === "Inspection" ? "lilac" : "neutral"}>{l.kind}</Badge>, hideBelow: "sm" },
+              { key: "detail", header: "Detail", cell: (l) => <span className={l.bad ? "text-bad" : "text-ink-soft"}>{l.detail}</span>, hideBelow: "md" },
+              { key: "who", header: "By", cell: (l) => <span className="text-ink-muted">{l.who}</span>, hideBelow: "lg" },
+              { key: "odo", header: "Odometer", align: "right", cell: (l) => <span className="font-mono tabular">{l.odometer != null ? l.odometer.toLocaleString() : "–"}</span>, hideBelow: "lg" },
+            ]}
+          />
+        </Card>
+      ) : null}
 
       <Dialog
         open={dialog === "service"}
@@ -163,7 +247,7 @@ export function FleetView() {
             <Button variant="soft" size="sm" onClick={close}>
               Cancel
             </Button>
-            <Button variant="ink" size="sm" onClick={saveService}>
+            <Button variant="ink" size="sm" onClick={saveService} disabled={busy}>
               Save
             </Button>
           </>
@@ -171,10 +255,11 @@ export function FleetView() {
       >
         <div className="flex flex-col gap-3">
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Select label="Van" value={svc.van} onChange={(e) => setSvc((x) => ({ ...x, van: e.target.value }))}>
-              {fleet.map((v) => (
+            <Select label="Van" value={svc.van || vans[0]?.id || ""} onChange={(e) => setSvc((x) => ({ ...x, van: e.target.value }))}>
+              {vans.map((v) => (
                 <option key={v.id} value={v.id}>
-                  {v.name} · {v.plate}
+                  {v.name}
+                  {v.plate ? ` · ${v.plate}` : ""}
                 </option>
               ))}
             </Select>
@@ -184,24 +269,28 @@ export function FleetView() {
               ))}
             </Select>
           </div>
-          <Field label="Odometer (mi)" inputMode="numeric" value={svc.odometer} onChange={(e) => setSvc((x) => ({ ...x, odometer: e.target.value }))} error={err} />
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Odometer (mi)" inputMode="numeric" value={svc.odometer} onChange={(e) => setSvc((x) => ({ ...x, odometer: e.target.value }))} />
+            <Field label="Cost (optional)" inputMode="decimal" value={svc.cost} onChange={(e) => setSvc((x) => ({ ...x, cost: e.target.value }))} />
+          </div>
           <TextArea label="What was done" value={svc.detail} onChange={(e) => setSvc((x) => ({ ...x, detail: e.target.value }))} />
+          {err ? <p className="text-[13px] font-medium text-bad">{err}</p> : null}
         </div>
       </Dialog>
 
       <Dialog
         open={dialog === "van"}
         onClose={close}
-        icon={<Plus className="size-5" />}
-        title="Add a van"
-        description="It shows up on routes, the live map and the driver app once a driver is assigned."
+        icon={nv.id ? <Pencil className="size-5" /> : <Plus className="size-5" />}
+        title={nv.id ? `Edit ${nv.name}` : "Add a van"}
+        description={nv.id ? undefined : "Put it on a route and give it a driver after adding it."}
         footer={
           <>
             <Button variant="soft" size="sm" onClick={close}>
               Cancel
             </Button>
-            <Button variant="ink" size="sm" onClick={saveVan}>
-              Add van
+            <Button variant="ink" size="sm" onClick={saveVan} disabled={busy}>
+              {nv.id ? "Save" : "Add van"}
             </Button>
           </>
         }
@@ -209,8 +298,14 @@ export function FleetView() {
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Field label="Name" value={nv.name} onChange={(e) => setNv((x) => ({ ...x, name: e.target.value }))} />
           <Field label="Plate" value={nv.plate} onChange={(e) => setNv((x) => ({ ...x, plate: e.target.value }))} />
-          <Field label="Seats for children" inputMode="numeric" value={nv.seats} onChange={(e) => setNv((x) => ({ ...x, seats: e.target.value }))} />
+          <Field label="Seats for children" inputMode="numeric" value={nv.seats} onChange={(e) => setNv((x) => ({ ...x, seats: e.target.value.replace(/\D/g, "").slice(0, 2) }))} />
           <Field label="Odometer (mi)" inputMode="numeric" value={nv.odometer} onChange={(e) => setNv((x) => ({ ...x, odometer: e.target.value }))} />
+          <Select label="Status" value={nv.status} onChange={(e) => setNv((x) => ({ ...x, status: e.target.value as Van["status"] }))}>
+            <option value="in_service">In service</option>
+            <option value="inspection_due">Inspection due</option>
+            <option value="maintenance">In the shop</option>
+          </Select>
+          <Field label="Next service" type="date" value={nv.next} onChange={(e) => setNv((x) => ({ ...x, next: e.target.value }))} />
         </div>
         {err ? <p className="mt-3 text-[13px] font-medium text-bad">{err}</p> : null}
       </Dialog>

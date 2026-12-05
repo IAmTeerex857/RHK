@@ -4,14 +4,18 @@ import Link from "next/link";
 import { useState } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import { ArrowLeft, Bus, Camera, Car, Check, HeartPulse, MessageCircleWarning, Phone, ShieldAlert, Siren, UserRoundX, X } from "lucide-react";
-import { getChild } from "@rhk/fixtures";
+import { fmtTime, joinNames } from "@rhk/data";
+import { useData } from "@rhk/data/context";
+import { rpc } from "@rhk/data/actions";
+import { uploadIncidentPhoto } from "@rhk/data/browser";
 import { Avatar } from "@rhk/ui/components/avatar";
 import { Button } from "@rhk/ui/components/button";
 import { SegmentBar } from "@rhk/ui/components/charts";
 import { ChoiceChips } from "@rhk/ui/components/controls";
 import { TextArea } from "@rhk/ui/components/field";
+import { toast } from "@rhk/ui/components/toast";
 import { cn } from "@rhk/ui/lib/cn";
-import { route, useMockTime, useRun } from "./run-store";
+import { useRun } from "./run-store";
 
 const kinds = [
   { id: "medical", label: "Child hurt or unwell", icon: HeartPulse },
@@ -26,7 +30,7 @@ type Kind = (typeof kinds)[number]["id"];
 
 export function ReportView() {
   const run = useRun();
-  const time = useMockTime();
+  const d = useData();
   const reduce = useReducedMotion();
   const [step, setStep] = useState(0);
   const [kind, setKind] = useState<Kind | null>(null);
@@ -34,9 +38,61 @@ export function ReportView() {
   const [safe, setSafe] = useState<"yes" | "no" | null>(null);
   const [severity, setSeverity] = useState<"low" | "medium" | "high" | null>(null);
   const [note, setNote] = useState("");
-  const [photos, setPhotos] = useState(0);
-  const riders = route.stops[0].childIds.map(getChild);
+  const [photos, setPhotos] = useState<File[]>([]);
+  const [sending, setSending] = useState(false);
+  const [sentAt, setSentAt] = useState<string>();
+  /* Riders on today's run, or everyone on this driver's routes when no run is open. */
+  const riderIds = run.run
+    ? run.run.children.map((c) => c.childId)
+    : [...new Set(d.routesFor(d.me.id).flatMap((r) => r.stops.flatMap((s) => s.childIds)))];
+  const riders = riderIds.map((id) => d.getChild(id)).filter((c): c is NonNullable<typeof c> => Boolean(c));
   const k = kinds.find((x) => x.id === kind);
+  const whoNames = who.includes("none") ? [] : who.map((id) => d.getChild(id)?.first ?? "").filter(Boolean);
+  const where = run.stop ? `Near ${run.stop.label}` : run.route ? run.route.name : "";
+
+  const send = async () => {
+    if (!kind) return;
+    setSending(true);
+    try {
+      const pos = await new Promise<{ lat: number; lng: number } | null>((resolve) => {
+        if (!("geolocation" in navigator)) return resolve(null);
+        navigator.geolocation.getCurrentPosition(
+          (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }),
+          () => resolve(null),
+          { enableHighAccuracy: true, timeout: 6000, maximumAge: 30000 },
+        );
+      });
+      const paths: string[] = [];
+      for (const f of photos) {
+        try {
+          paths.push(await uploadIncidentPhoto(d.me.id, f));
+        } catch {
+          toast("A photo didn't upload", { body: "The report still goes. Send the photo in Messages.", tone: "info" });
+        }
+      }
+      const r = await rpc("report_incident", {
+        p_kind: kind,
+        p_title: `${k?.label}${whoNames.length ? ` · ${joinNames(whoNames)}` : ""}`,
+        p_summary: note.trim(),
+        p_children_safe: safe === "yes",
+        p_run: run.run && run.run.status !== "done" ? run.run.id : null,
+        p_child_ids: who.includes("none") ? [] : who,
+        p_location: where,
+        p_lat: pos?.lat ?? null,
+        p_lng: pos?.lng ?? null,
+        p_photos: paths,
+        p_severity: severity,
+      });
+      if (!r.ok) {
+        toast("The report didn't send", { body: `${r.message} Call the office at ${d.settings.officePhone}.`, tone: "bad" });
+        return;
+      }
+      setSentAt(fmtTime(new Date().toISOString()));
+      setStep(4);
+    } finally {
+      setSending(false);
+    }
+  };
 
   const next = () => setStep((s) => s + 1);
 
@@ -48,7 +104,7 @@ export function ReportView() {
         </span>
         <h1 className="mt-5 font-display text-[28px] font-medium tracking-[-0.04em]">Sent to the office</h1>
         <p className="mt-2 text-[15px] text-ink-muted">
-          INC-105 · {time}. Clara and Jordan have it now and will call you if they need more. You can keep driving when it&apos;s safe.
+          Sent at {sentAt}. The office has it now and will call you if they need more. You can keep driving when it&apos;s safe.
         </p>
         <div className="mt-6 flex justify-center gap-2">
           <Button variant="outline" size="md" href="/messages" linkAs={Link}>
@@ -126,7 +182,10 @@ export function ReportView() {
             <>
               <Title sub="Tap everyone involved.">Which children, and are they safe?</Title>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {riders.map((c) => {
+                {riders.length === 0 ? (
+                <p className="col-span-full rounded-2xl bg-raised p-4 text-[14px] text-ink-soft">No riders on your routes yet. Choose &ldquo;No child involved&rdquo; or name the child in the note.</p>
+              ) : null}
+              {riders.map((c) => {
                   const on = who.includes(c.id);
                   return (
                     <button
@@ -139,7 +198,7 @@ export function ReportView() {
                         on ? "border-ink shadow-[0_0_0_1px_var(--color-ink)]" : "border-line hover:border-line-strong",
                       )}
                     >
-                      <Avatar seed={c.id} name={c.first} size={40} />
+                      <Avatar seed={c.id} name={c.first} photo={c.photo} size={40} />
                       <span className="min-w-0 flex-1">
                         <span className="block text-[15px] font-medium">
                           {c.first} {c.last}
@@ -202,8 +261,19 @@ export function ReportView() {
               <TextArea className="mt-5" label="What happened?" rows={4} value={note} onChange={(e) => setNote(e.target.value)} />
               <label className="mt-3 flex h-12 cursor-pointer items-center justify-center gap-2 rounded-2xl border border-dashed border-line-strong text-[15px] font-medium text-ink-soft transition-colors hover:bg-raised/60">
                 <Camera className="size-4" />
-                {photos ? `${photos} photo${photos > 1 ? "s" : ""} added` : "Add a photo"}
-                <input type="file" accept="image/*" capture="environment" multiple className="sr-only" onChange={(e) => setPhotos((p) => p + (e.target.files?.length ?? 0))} />
+                {photos.length ? `${photos.length} photo${photos.length > 1 ? "s" : ""} added` : "Add a photo"}
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture="environment"
+                  multiple
+                  className="sr-only"
+                  onChange={(e) => {
+                    const files = Array.from(e.target.files ?? []);
+                    setPhotos((p) => [...p, ...files].slice(0, 6));
+                    e.target.value = "";
+                  }}
+                />
               </label>
               <Next disabled={!severity || note.trim().length < 3} onClick={next} />
             </>
@@ -212,17 +282,16 @@ export function ReportView() {
               <Title sub="Check it over, then send.">Send to the office</Title>
               <dl className="rounded-[20px] border border-line bg-card px-5">
                 <Line label="What" value={k?.label} />
-                <Line label="Who" value={who.includes("none") ? "No child involved" : who.map((id) => getChild(id).first).join(", ")} />
+                <Line label="Who" value={who.includes("none") ? "No child involved" : joinNames(whoNames)} />
                 <Line label="Children safe" value={safe === "yes" ? "Yes" : "No · 911 called"} />
                 <Line label="How serious" value={{ low: "Minor", medium: "Needs follow-up", high: "Serious" }[severity ?? "low"]} />
-                <Line label="Location" value={`Sent from your phone · ${run.stop ? `near ${run.stop.address}` : "after the last stop"}`} />
-                <Line label="When" value={time} />
+                <Line label="Location" value={where ? `${where} · and your phone's location` : "Your phone's location"} />
                 <Line label="Note" value={note} />
-                {photos ? <Line label="Photos" value={String(photos)} /> : null}
+                {photos.length ? <Line label="Photos" value={String(photos.length)} /> : null}
               </dl>
               <p className="mt-3 text-[13px] text-ink-muted">Parents aren&apos;t told automatically. The office decides who to call.</p>
-              <Button variant="ink" size="lg" className="mt-5 w-full" icon={<ShieldAlert className="size-4" />} onClick={next}>
-                Send report
+              <Button variant="ink" size="lg" className="mt-5 w-full" icon={<ShieldAlert className="size-4" />} disabled={sending} onClick={() => void send()}>
+                {sending ? "Sending…" : "Send report"}
               </Button>
             </>
           )}

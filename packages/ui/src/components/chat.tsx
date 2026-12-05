@@ -66,7 +66,7 @@ export function Thread({ messages, className }: { messages: ChatMessage[]; class
   );
 }
 
-export function Composer({ onSend, placeholder = "Write a message…", className }: { onSend: (text: string, images?: string[]) => void; placeholder?: string; className?: string }) {
+export function Composer({ onSend, placeholder = "Write a message…", className, allowImages = true, disabled }: { onSend: (text: string, images?: string[]) => void; placeholder?: string; className?: string; allowImages?: boolean; disabled?: boolean }) {
   const [text, setText] = useState("");
   const [images, setImages] = useState<{ name: string; url: string }[]>([]);
   const ready = Boolean(text.trim() || images.length);
@@ -97,6 +97,7 @@ export function Composer({ onSend, placeholder = "Write a message…", className
         </ul>
       ) : null}
       <div className="flex items-end gap-2">
+        {allowImages ? (
         <label
           title="Attach a photo"
           className="grid size-9 shrink-0 cursor-pointer place-items-center rounded-full text-ink-muted transition-colors hover:bg-raised hover:text-ink"
@@ -115,6 +116,7 @@ export function Composer({ onSend, placeholder = "Write a message…", className
             }}
           />
         </label>
+        ) : <span className="w-1" aria-hidden />}
         <textarea
           rows={1}
           value={text}
@@ -132,7 +134,7 @@ export function Composer({ onSend, placeholder = "Write a message…", className
         <button
           type="button"
           onClick={send}
-          disabled={!ready}
+          disabled={!ready || disabled}
           aria-label="Send"
           className="grid size-9 shrink-0 place-items-center rounded-full bg-ink text-cream transition-opacity disabled:opacity-30"
         >

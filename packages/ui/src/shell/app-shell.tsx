@@ -65,6 +65,10 @@ type ShellProps = {
   narrow?: boolean;
   /** Where the account menu's profile and settings items go. */
   accountHref?: string;
+  /** Signs out (a server action). */
+  onSignOut?: () => void;
+  /** Called when the notifications panel opens with unread items. */
+  onReadNotices?: () => void;
 };
 
 const ShellCtx = createContext<{ openPalette: () => void; setCrumb: (c: string | null) => void } | null>(null);
@@ -77,7 +81,7 @@ function isActive(pathname: string, item: NavItem) {
 
 const COLLAPSE_KEY = "rhk-sidebar-collapsed";
 
-export function AppShell({ app, nav, user, notices = [], tabs, fab, sidebarFooter, commands = [], children, narrow, accountHref = "/settings" }: ShellProps) {
+export function AppShell({ app, nav, user, notices = [], tabs, fab, sidebarFooter, commands = [], children, narrow, accountHref = "/settings", onSignOut, onReadNotices }: ShellProps) {
   const pathname = usePathname();
   const router = useRouter();
   const [collapsed, setCollapsed] = useState(false);
@@ -224,7 +228,7 @@ export function AppShell({ app, nav, user, notices = [], tabs, fab, sidebarFoote
                 <Avatar seed={user.seed} name={user.name} photo={user.photo} size={32} />
               </div>
             ) : (
-              <UserMenu user={user} href={accountHref} />
+              <UserMenu user={user} href={accountHref} onSignOut={onSignOut} />
             )}
           </div>
         </aside>
@@ -259,7 +263,7 @@ export function AppShell({ app, nav, user, notices = [], tabs, fab, sidebarFoote
                 <span className="flex-1 text-left">Search or jump to…</span>
                 <Kbd>⌘K</Kbd>
               </button>
-              <Notifications notices={notices} unread={unread} />
+              <Notifications notices={notices} unread={unread} onOpen={onReadNotices} />
             </div>
           </header>
 
@@ -269,7 +273,7 @@ export function AppShell({ app, nav, user, notices = [], tabs, fab, sidebarFoote
               <MenuIcon className="size-[18px]" />
             </IconButton>
             <p className="min-w-0 truncate font-display text-[16px] font-medium tracking-[-0.02em]">{current?.label ?? app}</p>
-            <Notifications notices={notices} unread={unread} compact />
+            <Notifications notices={notices} unread={unread} compact onOpen={onReadNotices} />
           </header>
 
           <main
@@ -345,7 +349,7 @@ export function AppShell({ app, nav, user, notices = [], tabs, fab, sidebarFoote
                   ))}
                 </nav>
                 <div className="border-t border-line pt-3">
-                  <UserMenu user={user} href={accountHref} />
+                  <UserMenu user={user} href={accountHref} onSignOut={onSignOut} />
                 </div>
               </motion.aside>
             </>
@@ -397,7 +401,7 @@ function SideLink({ item, active, collapsed, large, sub }: { item: NavItem; acti
   );
 }
 
-function UserMenu({ user, href }: { user: ShellUser; href: string }) {
+function UserMenu({ user, href, onSignOut }: { user: ShellUser; href: string; onSignOut?: () => void }) {
   return (
     <Menu
       align="start"
@@ -420,13 +424,13 @@ function UserMenu({ user, href }: { user: ShellUser; href: string }) {
         { label: user.email, icon: <User />, onSelect: () => (window.location.href = href) },
         { label: href === "/settings" ? "Settings" : "Account", icon: <Settings />, onSelect: () => (window.location.href = href) },
         "divider",
-        { label: "Sign out", icon: <LogOut />, onSelect: () => (window.location.href = "/sign-in?reason=signed-out") },
+        { label: "Sign out", icon: <LogOut />, onSelect: () => (onSignOut ? onSignOut() : (window.location.href = "/sign-in?reason=signed-out")) },
       ]}
     />
   );
 }
 
-function Notifications({ notices, unread, compact }: { notices: Notice[]; unread: number; compact?: boolean }) {
+function Notifications({ notices, unread, compact, onOpen }: { notices: Notice[]; unread: number; compact?: boolean; onOpen?: () => void }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -443,7 +447,10 @@ function Notifications({ notices, unread, compact }: { notices: Notice[]; unread
   const dot = { alert: "bg-bad", info: "bg-data-400", good: "bg-good" } as const;
   return (
     <div ref={ref} className="relative">
-      <IconButton label={`Notifications${unread ? `, ${unread} unread` : ""}`} className={compact ? undefined : "size-9"} onClick={() => setOpen((o) => !o)} badge={unread > 0}>
+      <IconButton label={`Notifications${unread ? `, ${unread} unread` : ""}`} className={compact ? undefined : "size-9"} onClick={() => {
+          setOpen((o) => !o);
+          if (!open && unread > 0) onOpen?.();
+        }} badge={unread > 0}>
         <Bell className="size-[17px]" />
       </IconButton>
       <AnimatePresence>

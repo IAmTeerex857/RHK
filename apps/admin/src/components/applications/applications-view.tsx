@@ -2,7 +2,8 @@
 
 import { useMemo, useState } from "react";
 import { ExternalLink, FileText, Inbox } from "lucide-react";
-import { applications, getSchool, serviceLabel, type Application, type ApplicationStatus } from "@rhk/fixtures";
+import { fmtDate, fmtWhen, type Application, type ApplicationStatus } from "@rhk/data";
+import { useData } from "@rhk/data/context";
 import { Avatar, AvatarStack } from "@rhk/ui/components/avatar";
 import { FlowGraph } from "@rhk/ui/components/flow";
 import { cn } from "@rhk/ui/lib/cn";
@@ -19,7 +20,13 @@ type Filter = "open" | ApplicationStatus | "all";
 
 const isOpen = (a: Application) => a.status !== "approved" && a.status !== "declined";
 
+const WEB_URL = process.env.NEXT_PUBLIC_WEB_URL ?? "https://rhk-vert.vercel.app";
+
+/** "Before and after" etc. from the days ticked on the form. */
+export const appService = (a: Application) => (a.amDays.length && a.pmDays.length ? "Before and after school" : a.amDays.length ? "Before school only" : "After school only");
+
 export function ApplicationsView() {
+  const { applications } = useData();
   const [filter, setFilter] = useState<Filter>("open");
   const [q, setQ] = useState("");
   const count = (f: Filter) => applications.filter((a) => (f === "all" ? true : f === "open" ? isOpen(a) : a.status === f)).length;
@@ -27,8 +34,8 @@ export function ApplicationsView() {
     () =>
       applications
         .filter((a) => (filter === "all" ? true : filter === "open" ? isOpen(a) : a.status === filter))
-        .filter((a) => !q || `${a.parent.name} ${a.ref} ${a.children.map((c) => c.name).join(" ")}`.toLowerCase().includes(q.toLowerCase())),
-    [filter, q],
+        .filter((a) => !q || `${a.parent.name} ${a.ref} ${a.child.name} ${a.parent.email}`.toLowerCase().includes(q.toLowerCase())),
+    [filter, q, applications],
   );
 
   return (
@@ -37,12 +44,12 @@ export function ApplicationsView() {
         title="Applications"
         description="Families apply on the website for free. Call to confirm a route has room, send the $25 link, then approve to create their account."
         actions={
-          <Button variant="outline" size="sm" href="https://www.rushhourkidstransportation.com/application" icon={<ExternalLink className="size-4" />}>
+          <Button variant="outline" size="sm" href={`${WEB_URL}/application`} icon={<ExternalLink className="size-4" />}>
             View the form
           </Button>
         }
       />
-      <Pipeline filter={filter} onPick={setFilter} />
+      <Pipeline filter={filter} onPick={setFilter} applications={applications} />
       <Card flush>
         <TableToolbar
           left={
@@ -67,7 +74,13 @@ export function ApplicationsView() {
           rows={rows}
           rowKey={(a) => a.id}
           href={(a) => `/applications/${a.id}`}
-          empty={<EmptyState icon={<Inbox />} title="Nothing here" body="No applications match this filter." />}
+          empty={
+            applications.length ? (
+              <EmptyState icon={<Inbox />} title="Nothing here" body="No applications match this filter." />
+            ) : (
+              <EmptyState icon={<Inbox />} title="No applications yet" body="When a family fills in the form on the website, it lands here and you get a notification." />
+            )
+          }
           columns={[
             { key: "ref", header: "Ref", width: "110px", cell: (a) => <span className="font-mono text-[13px] text-ink-soft">{a.ref}</span>, sort: (a) => a.ref, hideBelow: "md" },
             {
@@ -76,11 +89,11 @@ export function ApplicationsView() {
               sort: (a) => a.parent.name,
               cell: (a) => (
                 <span className="flex items-center gap-3">
-                  <Avatar seed={a.parent.id} name={a.parent.name} size={30} />
+                  <Avatar seed={a.id} name={a.parent.name} size={30} />
                   <span className="min-w-0">
                     <span className="block truncate font-medium">{a.parent.name}</span>
                     <span className="block truncate text-[13px] text-ink-muted">
-                      {a.address}, {a.city}
+                      {[a.address, a.city].filter(Boolean).join(", ")}
                     </span>
                   </span>
                 </span>
@@ -88,18 +101,18 @@ export function ApplicationsView() {
             },
             {
               key: "children",
-              header: "Children",
+              header: "Child",
               cell: (a) => (
                 <span className="min-w-0">
-                  <span className="block truncate">{a.children.map((c) => c.name.split(" ")[0]).join(", ")}</span>
-                  <span className="block truncate text-[13px] text-ink-muted">{getSchool(a.children[0].schoolId).short}</span>
+                  <span className="block truncate">{a.child.name}</span>
+                  <span className="block truncate text-[13px] text-ink-muted">{a.child.school}</span>
                 </span>
               ),
               hideBelow: "sm",
             },
-            { key: "service", header: "Service", cell: (a) => <span className="text-ink-soft">{serviceLabel[a.service]}</span>, hideBelow: "xl" },
-            { key: "start", header: "Start", cell: (a) => <span className="tabular">{a.startDate}</span>, hideBelow: "lg" },
-            { key: "submitted", header: "Submitted", cell: (a) => <span className="text-ink-muted">{a.submitted}</span>, hideBelow: "lg" },
+            { key: "service", header: "Service", cell: (a) => <span className="text-ink-soft">{appService(a)}</span>, hideBelow: "xl" },
+            { key: "start", header: "Start", cell: (a) => <span className="tabular">{a.startDate ? fmtDate(a.startDate) : "Not given"}</span>, hideBelow: "lg" },
+            { key: "submitted", header: "Submitted", sort: (a) => a.submittedAt, cell: (a) => <span className="text-ink-muted">{fmtWhen(a.submittedAt)}</span>, hideBelow: "lg" },
             { key: "status", header: "Status", align: "right", sort: (a) => applicationStatus[a.status].step, cell: (a) => <StatusBadge map={applicationStatus} value={a.status} /> },
           ]}
         />
@@ -112,7 +125,7 @@ export function ApplicationsView() {
 }
 
 /** The application path as a flow: website form → route confirmed and fee requested → fee paid → approved, with declines branching off. */
-function Pipeline({ filter, onPick }: { filter: Filter; onPick: (f: Filter) => void }) {
+function Pipeline({ filter, onPick, applications }: { filter: Filter; onPick: (f: Filter) => void; applications: Application[] }) {
   const stage = (
     id: Filter,
     title: string,
@@ -135,7 +148,7 @@ function Pipeline({ filter, onPick }: { filter: Filter; onPick: (f: Filter) => v
       </span>
       <span className="mt-2 flex items-end justify-between gap-2">
         <span className="font-display text-[28px] font-medium leading-none tracking-[-0.04em] tabular">{list.length}</span>
-        {list.length ? <AvatarStack people={list.map((a) => ({ seed: a.parent.id, name: a.parent.name }))} size={24} max={3} /> : null}
+        {list.length ? <AvatarStack people={list.map((a) => ({ seed: a.id, name: a.parent.name }))} size={24} max={3} /> : null}
       </span>
       <span className="mt-2 block truncate text-[13px] text-ink-muted">{next}</span>
     </button>
@@ -151,7 +164,7 @@ function Pipeline({ filter, onPick }: { filter: Filter; onPick: (f: Filter) => v
         cols={4}
         nodes={[
           { id: "new", col: 1, row: 1, children: stage("submitted", "Applied", "Call to confirm a route has room", "var(--color-route-2)", by("submitted")) },
-          { id: "fee", col: 2, row: 1, children: stage("route_confirmed", "Route confirmed", "$25 link sent, waiting to pay", "var(--color-bus-500)", by("route_confirmed")) },
+          { id: "fee", col: 2, row: 1, children: stage("route_confirmed", "Route confirmed", "Fee link sent, waiting to pay", "var(--color-bus-500)", by("route_confirmed")) },
           { id: "paid", col: 3, row: 1, children: stage("fee_paid", "Fee paid", "Approve to create their account", "var(--color-route-3)", by("fee_paid")) },
           { id: "ok", col: 4, row: 1, children: stage("approved", "Approved", "Account created, rides start", "var(--color-good)", by("approved")) },
           { id: "no", col: 2, row: 2, children: stage("declined", "Declined", "No room on the route", "var(--color-ink-muted)", by("declined")) },

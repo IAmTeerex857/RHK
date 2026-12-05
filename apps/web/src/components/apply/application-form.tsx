@@ -2,10 +2,9 @@
 
 /*
  * Before & After School Application: the paper form, online. One application per child.
- * Submitting is free (docs/PLAN.md §6). The office calls to confirm a route, then emails a link
- * to pay the $25 fee by Zelle or Cash App. No card details are ever collected here.
- * FRONT-END ONLY for now: nothing is stored on a server yet. A draft is kept in this browser so
- * parents don't lose progress.
+ * Submitting is free. The office calls to confirm a route, then emails a link to pay the fee by
+ * Zelle or Cash App. No card details are ever collected here. Sent to /api/apply, which saves it for
+ * the office and emails the parent. A draft is kept in this browser so parents don't lose progress.
  */
 
 import { LinkButton } from "@/components/site/link-button";
@@ -217,6 +216,8 @@ export function ApplicationForm() {
   const [errors, setErrors] = useState<Errors>({});
   const [sending, setSending] = useState(false);
   const [done, setDone] = useState<null | { childName: string; ref: string }>(null);
+  const [sendError, setSendError] = useState("");
+  const [trap, setTrap] = useState("");
   const [restored, setRestored] = useState(Boolean(draft));
   const topRef = useRef<HTMLDivElement>(null);
 
@@ -274,10 +275,23 @@ export function ApplicationForm() {
       return;
     }
     setSending(true);
-    // TODO: send the application to the office (Supabase) once the backend exists.
-    await new Promise((r) => setTimeout(r, 1200));
+    let ref = "";
+    try {
+      const res = await fetch("/api/apply", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ...data, trap: { company: trap } }) });
+      const out = (await res.json().catch(() => null)) as { ok: boolean; ref?: string; message?: string } | null;
+      if (!res.ok || !out?.ok) {
+        setSending(false);
+        setSendError(out?.message ?? `We couldn't send your application. Try again, or call ${contact.phone}.`);
+        return;
+      }
+      ref = out.ref ?? "";
+    } catch {
+      setSending(false);
+      setSendError(`We couldn't reach the office. Check your connection and try again, or call ${contact.phone}.`);
+      return;
+    }
     setSending(false);
-    const ref = `RHK-${Math.random().toString(36).slice(2, 7).toUpperCase()}`;
+    setSendError("");
     setDone({ childName: data.child.name.split(" ")[0] || "your child", ref });
     try {
       localStorage.removeItem(DRAFT_KEY);
@@ -328,8 +342,13 @@ export function ApplicationForm() {
           </div>
           <h2 className="relative mt-6 font-display text-[32px] font-semibold tracking-[-0.025em] md:text-[40px]">Application received</h2>
           <p className="relative mx-auto mt-3 max-w-md text-[17px] leading-relaxed text-ink-soft">
-            Thank you. We&rsquo;ve got {done.childName}&rsquo;s application, and it&rsquo;s free to apply. Your reference is{" "}
-            <span className="rounded-md bg-bus-100 px-1.5 py-0.5 font-mono text-[15px] font-semibold text-ink">{done.ref}</span>.
+            Thank you. We&rsquo;ve got {done.childName}&rsquo;s application, and it&rsquo;s free to apply.
+            {done.ref ? (
+              <>
+                {" "}Your reference is <span className="rounded-md bg-bus-100 px-1.5 py-0.5 font-mono text-[15px] font-semibold text-ink">{done.ref}</span>.
+              </>
+            ) : null}{" "}
+            A copy is on its way to your email.
           </p>
           <ol className="relative mx-auto mt-8 grid max-w-2xl gap-3 text-left sm:grid-cols-3">
             {[
@@ -529,6 +548,12 @@ export function ApplicationForm() {
                       />
                       {errors["signature.confirm"] ? <p role="alert" className="pl-9 pt-1 text-[13px] font-medium text-coral">{errors["signature.confirm"]}</p> : null}
                     </div>
+                    <input type="text" name="company" tabIndex={-1} autoComplete="off" aria-hidden value={trap} onChange={(e) => setTrap(e.target.value)} className="absolute -left-[9999px] size-px opacity-0" />
+                    {sendError ? (
+                      <p role="alert" className="rounded-xl border border-coral/30 bg-coral-soft/50 px-4 py-3 text-[14px] font-medium text-ink">
+                        {sendError}
+                      </p>
+                    ) : null}
                   </div>
                 </section>
               ) : null}

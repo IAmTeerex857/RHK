@@ -4,11 +4,7 @@
  * Sign-in for every app (docs/PLAN.md §2): email + password, then the 6-digit code emailed at
  * every sign-in. Also: the office-only "forgot password" page, the set-password page that the
  * office's invite and reset links open, and the change-password dialog for signed-in people.
- *
- * UI only for now. Every state the backend can produce can be reviewed with a query string:
- *   /sign-in?preview=wrong-password | wrong-code | expired-code | locked | wrong-app[&role=Driver]
- *   /sign-in?reason=signed-out | session-ended
- *   /set-password?type=reset   /set-password?preview=expired
+ * The server actions are passed in by each app (from @rhk/data/auth-actions).
  */
 
 import { AnimatePresence, motion } from "motion/react";
@@ -25,6 +21,20 @@ import { toast } from "../components/toast";
 import { APP_URLS, OFFICE_PHONE, type AppName } from "../lib/apps";
 import { cn } from "../lib/cn";
 import { useQuery } from "../lib/use-query";
+
+/* ------------------------------------------------------------------ actions (implemented on the server) */
+
+export type AuthResult =
+  | { ok: true; email?: string }
+  | { ok: false; kind: "bad" | "locked" | "wrong-app" | "inactive" | "wrong" | "expired" | "throttled" | "error"; message: string; app?: "admin" | "driver" | "parents" };
+
+export type SignInActions = {
+  password: (email: string, password: string) => Promise<AuthResult>;
+  code: (code: string) => Promise<AuthResult>;
+  resend: () => Promise<AuthResult>;
+};
+
+const APP_NAME = { admin: "Office", driver: "Driver", parents: "Parents" } as const;
 
 /* ------------------------------------------------------------------ helpers */
 
@@ -133,29 +143,33 @@ export function SignIn({
   audience,
   home = "/",
   session,
+  actions,
+  pendingEmail,
 }: {
   app: AppName;
   audience: string;
   home?: string;
   /** How long a session lasts in this app ("12 hours", "30 days"), for the signed-out note. */
   session: string;
+  actions: SignInActions;
+  /** Set when a password was accepted but the code step isn't done (e.g. after a reload). */
+  pendingEmail?: string;
 }) {
   const router = useRouter();
   const q = useQuery();
-  const preview = q.get("preview");
   const reason = q.get("reason");
-  const otherApp = ((q.get("role") as AppName | null) ?? (app === "Parents" ? "Office" : "Parents")) as AppName;
+  const next = q.get("next");
+  const roleParam = q.get("role") as keyof typeof APP_NAME | null;
 
-  const [stepState, setStep] = useState<Step | null>(null);
-  const step: Step = stepState ?? (preview === "locked" ? "locked" : preview === "wrong-app" ? "wrong-app" : preview === "wrong-code" || preview === "expired-code" ? "code" : "password");
-  const [email, setEmail] = useState("");
+  const [step, setStep] = useState<Step>(pendingEmail ? "code" : reason === "wrong-app" && roleParam ? "wrong-app" : "password");
+  const [otherApp, setOtherApp] = useState<AppName>(roleParam && APP_NAME[roleParam] ? APP_NAME[roleParam] : app === "Parents" ? "Office" : "Parents");
+  const [email, setEmail] = useState(pendingEmail ?? "");
   const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | undefined>();
   const [codeError, setCodeError] = useState<string | undefined>();
-  const [tries, setTries] = useState(0);
-  const [wait, setWait] = useState(0);
+  const [wait, setWait] = useState(pendingEmail ? 0 : 0);
 
   useEffect(() => {
     if (wait <= 0) return;
@@ -163,39 +177,64 @@ export function SignIn({
     return () => clearTimeout(t);
   }, [wait]);
 
-  const submitPassword = (e: FormEvent) => {
+  const submitPassword = async (e: FormEvent) => {
     e.preventDefault();
     if (!email.includes("@")) return setError("Enter the email the office has on file.");
     if (!password) return setError("Enter your password.");
     setError(undefined);
     setBusy(true);
-    setTimeout(() => {
-      setBusy(false);
-      if (preview === "wrong-password" && tries === 0) {
-        setTries(1);
-        return setError("That email and password don't match. Check them and try again.");
+    try {
+      const r = await actions.password(email, password);
+      if (r.ok) {
+        setStep("code");
+        setWait(30);
+        return;
       }
-      if (preview === "wrong-app") return setStep("wrong-app");
-      setStep("code");
-      setWait(30);
-    }, 450);
+      if (r.kind === "locked") return setStep("locked");
+      if (r.kind === "wrong-app" && r.app) {
+        setOtherApp(APP_NAME[r.app]);
+        return setStep("wrong-app");
+      }
+      setError(r.message);
+    } catch {
+      setError("Something went wrong. Check your connection and try again.");
+    } finally {
+      setBusy(false);
+    }
   };
 
-  const submitCode = (value = code) => {
-    if (value.length < 6) return;
+  const submitCode = async (value = code) => {
+    if (value.length < 6 || busy) return;
     setBusy(true);
-    setTimeout(() => {
-      setBusy(false);
-      if ((preview === "wrong-code" || preview === "expired-code") && tries === 0) {
-        setTries(1);
-        setCode("");
-        return setCodeError(preview === "expired-code" ? "This code has expired. Send a new one below." : "That code isn't right. Check the latest email and try again.");
+    try {
+      const r = await actions.code(value);
+      if (r.ok) {
+        router.replace(next && next.startsWith("/") && !next.startsWith("//") ? next : home);
+        router.refresh();
+        return;
       }
-      router.push(home);
-    }, 500);
+      setCode("");
+      setCodeError(r.message);
+      setBusy(false);
+    } catch {
+      setCodeError("Something went wrong. Try again.");
+      setBusy(false);
+    }
   };
 
-  const shownEmail = email || "you@example.com";
+  const resend = async () => {
+    setCodeError(undefined);
+    const r = await actions.resend();
+    if (r.ok) {
+      setWait(30);
+      toast("New code sent", { body: `Check ${email || r.email || "your email"}`, tone: "info" });
+    } else if (r.kind === "expired") {
+      setStep("password");
+      setError(r.message);
+    } else {
+      setCodeError(r.message);
+    }
+  };
 
   return (
     <AuthFrame app={app} footer={helpFooter}>
@@ -237,7 +276,7 @@ export function SignIn({
               <ArrowLeft className="size-4" /> Back
             </button>
             <Head icon={<Mail />} title="Check your email">
-              We sent a 6-digit code to <span className="font-medium text-ink">{shownEmail}</span>. It expires in 10 minutes.
+              We sent a 6-digit code to <span className="font-medium text-ink">{email || "your email"}</span>. It expires in 10 minutes.
             </Head>
             <div className="mt-8">
               <CodeInput
@@ -264,15 +303,7 @@ export function SignIn({
               {wait > 0 ? (
                 <span className="tabular">send a new code in {wait}s</span>
               ) : (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setWait(30);
-                    setCodeError(undefined);
-                    toast("New code sent", { body: `Check ${shownEmail}`, tone: "info" });
-                  }}
-                  className="font-medium text-ink underline-offset-4 hover:underline"
-                >
+                <button type="button" onClick={resend} className="font-medium text-ink underline-offset-4 hover:underline">
                   send a new code
                 </button>
               )}
@@ -376,23 +407,67 @@ function Checks({ checks }: { checks: { ok: boolean; label: string }[] }) {
   );
 }
 
-export function SetPassword({ app, name }: { app: AppName; name?: string }) {
+export function SetPassword({
+  app,
+  token,
+  action,
+  home = "/",
+}: {
+  app: AppName;
+  /** The one-time token from the emailed link. */
+  token?: string;
+  action: (token: string, password: string) => Promise<AuthResult>;
+  home?: string;
+}) {
+  const router = useRouter();
   const q = useQuery();
   const reset = q.get("type") === "reset";
-  const expired = q.get("preview") === "expired";
   const [pw, setPw] = useState("");
   const [again, setAgain] = useState("");
   const [error, setError] = useState<string | undefined>();
-  const [done, setDone] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [expired, setExpired] = useState(!token);
+  const [elsewhere, setElsewhere] = useState<AppName | null>(null);
   const checks = usePasswordChecks(pw);
 
-  const submit = (e: FormEvent) => {
+  const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!checks.every((c) => c.ok)) return setError("Your password needs everything in the list.");
     if (pw !== again) return setError("The two passwords don't match.");
+    if (!token) return setExpired(true);
     setError(undefined);
-    setDone(true);
+    setBusy(true);
+    try {
+      const r = await action(token, pw);
+      if (r.ok) {
+        router.replace(home);
+        router.refresh();
+        return;
+      }
+      if (r.kind === "expired") return setExpired(true);
+      if (r.kind === "wrong-app" && r.app) return setElsewhere(APP_NAME[r.app]);
+      setError(r.message);
+    } catch {
+      setError("Something went wrong. Try again.");
+    } finally {
+      setBusy(false);
+    }
   };
+
+  if (elsewhere) {
+    return (
+      <AuthFrame app={app} footer={helpFooter}>
+        <span className="mb-5 grid size-12 place-items-center rounded-2xl bg-mint-soft text-good">
+          <Check className="size-5 stroke-[2.5]" />
+        </span>
+        <h1 className="font-display text-[28px] font-medium tracking-[-0.035em]">Password saved</h1>
+        <p className="mt-2 text-[15px] text-ink-muted">Your account uses the Rush Hour Kids {elsewhere} app. Sign in there with your new password.</p>
+        <Button href={`${APP_URLS[elsewhere]}/sign-in`} variant="ink" className="mt-8 w-full" arrow>
+          Open the {elsewhere} app
+        </Button>
+      </AuthFrame>
+    );
+  }
 
   if (expired) {
     return (
@@ -414,43 +489,27 @@ export function SetPassword({ app, name }: { app: AppName; name?: string }) {
 
   return (
     <AuthFrame app={app} footer={helpFooter}>
-      <AnimatePresence mode="wait" initial={false}>
-        {done ? (
-          <motion.div key="done" {...fade}>
-            <span className="mb-5 grid size-12 place-items-center rounded-2xl bg-mint-soft text-good">
-              <Check className="size-5 stroke-[2.5]" />
-            </span>
-            <h1 className="font-display text-[28px] font-medium tracking-[-0.035em]">Password saved</h1>
-            <p className="mt-2 text-[15px] text-ink-muted">Sign in with your new password. We&apos;ll email you a 6-digit code to finish, like every time.</p>
-            <Button href="/sign-in" variant="ink" className="mt-8 w-full" arrow>
-              Sign in
-            </Button>
-          </motion.div>
-        ) : (
-          <motion.div key="form" {...fade}>
-            <Head title={reset ? "Choose a new password" : name ? `Welcome, ${name}` : "Set your password"}>
-              {reset
-                ? "The office sent you this link. Your old password stops working once you save a new one."
-                : "Choose a password for your Rush Hour Kids account. You'll also get a code by email each time you sign in."}
-            </Head>
-            <form onSubmit={submit} className="mt-8 flex flex-col gap-3" noValidate>
-              <PasswordField label="New password" autoComplete="new-password" value={pw} onChange={setPw} />
-              <PasswordField label="Type it again" autoComplete="new-password" value={again} onChange={setAgain} error={error} />
-              <Checks checks={checks} />
-              <Button type="submit" variant="ink" className="mt-3 w-full" arrow>
-                Save password
-              </Button>
-            </form>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <Head title={reset ? "Choose a new password" : "Set your password"}>
+        {reset
+          ? "The office sent you this link. Your old password stops working once you save a new one."
+          : "Choose a password for your Rush Hour Kids account. You'll also get a code by email each time you sign in."}
+      </Head>
+      <form onSubmit={submit} className="mt-8 flex flex-col gap-3" noValidate>
+        <PasswordField label="New password" autoComplete="new-password" value={pw} onChange={setPw} />
+        <PasswordField label="Type it again" autoComplete="new-password" value={again} onChange={setAgain} error={error} />
+        <Checks checks={checks} />
+        <Button type="submit" variant="ink" className="mt-3 w-full" disabled={busy} arrow={!busy}>
+          {busy ? "Saving…" : "Save and sign in"}
+        </Button>
+      </form>
     </AuthFrame>
   );
 }
 
 /* ------------------------------------------------------------------ change password (signed in) */
 
-export function ChangePasswordDialog({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function ChangePasswordDialog({ open, onClose, onSave }: { open: boolean; onClose: () => void; onSave: (current: string, next: string) => Promise<AuthResult> }) {
+  const [busy, setBusy] = useState(false);
   const [current, setCurrent] = useState("");
   const [pw, setPw] = useState("");
   const [again, setAgain] = useState("");
@@ -463,10 +522,14 @@ export function ChangePasswordDialog({ open, onClose }: { open: boolean; onClose
     setError(undefined);
     onClose();
   };
-  const save = () => {
+  const save = async () => {
     if (!current) return setError("Enter your current password first.");
     if (!checks.every((c) => c.ok)) return setError("Your new password needs everything in the list.");
     if (pw !== again) return setError("The two new passwords don't match.");
+    setBusy(true);
+    const r = await onSave(current, pw).catch(() => ({ ok: false as const, kind: "error" as const, message: "Something went wrong. Try again." }));
+    setBusy(false);
+    if (!r.ok) return setError(r.message);
     toast("Password changed", { body: "Use it the next time you sign in." });
     close();
   };
@@ -483,8 +546,8 @@ export function ChangePasswordDialog({ open, onClose }: { open: boolean; onClose
           <Button variant="soft" size="sm" onClick={close}>
             Cancel
           </Button>
-          <Button variant="ink" size="sm" onClick={save}>
-            Save password
+          <Button variant="ink" size="sm" onClick={save} disabled={busy}>
+            {busy ? "Saving…" : "Save password"}
           </Button>
         </>
       }

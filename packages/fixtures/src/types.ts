@@ -67,6 +67,8 @@ export type Child = {
   /** Why this child has the price they have, e.g. "Sibling, half off". */
   priceNote?: string;
   approvedAdults: ApprovedAdult[];
+  /** Set by the office only: the driver may drop this child home with no adult there. */
+  dropOffAlone?: boolean;
   startDate: string;
 };
 

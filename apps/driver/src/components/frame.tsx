@@ -1,7 +1,6 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useState, type ReactNode } from "react";
 import {
   CalendarDays,
@@ -12,29 +11,27 @@ import {
   House,
   MessageSquare,
   Phone,
-  RotateCcw,
   Route as RouteIcon,
   ShieldAlert,
   Siren,
   Timer,
   TriangleAlert,
 } from "lucide-react";
-import { conversations, driverNotices, OFFICE } from "@rhk/fixtures";
+import { ago } from "@rhk/data";
+import { useData } from "@rhk/data/context";
+import { rpc } from "@rhk/data/actions";
+import { signOut } from "@rhk/data/auth-actions";
 import { Button } from "@rhk/ui/components/button";
 import { ChoiceChips } from "@rhk/ui/components/controls";
 import { Dialog } from "@rhk/ui/components/dialog";
 import { AppShell, type NavGroup, type NavItem } from "@rhk/ui/shell/app-shell";
 import { cn } from "@rhk/ui/lib/cn";
-import { me, route, RunProvider, useRun, van } from "./run-store";
-
-const unread = conversations.find((c) => c.with.id === me.id)?.unread ?? 0;
+import { RunProvider, useRun } from "./run-store";
 
 const today: NavItem = { href: "/", label: "Today", icon: House, key: "t", exact: true };
 const routeTab: NavItem = { href: "/route", label: "Route", icon: RouteIcon, key: "r" };
 const schedule: NavItem = { href: "/schedule", label: "Schedule", icon: CalendarDays, key: "s" };
-const messages: NavItem = { href: "/messages", label: "Messages", icon: MessageSquare, key: "m", count: unread || undefined };
-
-const nav: NavGroup[] = [
+const navFor = (messages: NavItem): NavGroup[] => [
   { items: [today, routeTab, messages] },
   {
     label: "My work",
@@ -57,8 +54,12 @@ export function DriverFrame({ children }: { children: ReactNode }) {
 }
 
 function Shell({ children }: { children: ReactNode }) {
+  const d = useData();
   const run = useRun();
-  const router = useRouter();
+  const unread = d.conversations.reduce((n, c) => n + c.unread, 0);
+  const messages: NavItem = { href: "/messages", label: "Messages", icon: MessageSquare, key: "m", count: unread || undefined };
+  const nav = navFor(messages);
+  const phone = d.settings.officePhone;
   const [sos, setSos] = useState(false);
   const [late, setLate] = useState(false);
 
@@ -69,8 +70,10 @@ function Shell({ children }: { children: ReactNode }) {
       accountHref="/account"
         narrow
         nav={nav}
-        user={{ name: me.name, role: `Driver · ${van.name}`, seed: me.id, email: me.email }}
-        notices={driverNotices}
+        user={{ name: d.me.name, role: run.van ? `Driver · ${run.van.name}` : "Driver", seed: d.me.id, email: d.me.email, photo: d.me.photo }}
+        notices={d.notices.map((n) => ({ ...n, time: ago(n.at) }))}
+        onReadNotices={() => void rpc("mark_notifications_read", {})}
+        onSignOut={() => void signOut()}
         tabs={[today, routeTab, schedule, messages]}
         fab={{ onClick: () => setSos(true), label: "Help and emergencies", icon: Siren, tone: "bad" }}
         sidebarFooter={
@@ -84,11 +87,9 @@ function Shell({ children }: { children: ReactNode }) {
           </button>
         }
         commands={[
-          { label: "I'm running late", icon: Timer, run: () => setLate(true) },
+          ...(run.phase === "live" ? [{ label: "I'm running late", icon: Timer, run: () => setLate(true) }] : []),
           { label: "Report an incident", href: "/report", icon: ShieldAlert },
-          { label: "Call the office", href: `tel:${OFFICE.phone}`, icon: Phone },
-          { label: "Replay this afternoon from clock-in", group: "Preview", icon: RotateCcw, run: () => (run.dispatch({ type: "replay" }), router.push("/start")) },
-          { label: "Jump back to 3:24 PM (Johnson stop)", group: "Preview", icon: RotateCcw, run: () => (run.dispatch({ type: "resume" }), router.push("/route")) },
+          { label: "Call the office", href: `tel:${phone}`, icon: Phone },
         ]}
       >
         {children}
@@ -104,17 +105,19 @@ function Shell({ children }: { children: ReactNode }) {
       >
         <div className="flex flex-col gap-2">
           <SosRow href="tel:911" tone="bad" icon={<Phone className="size-5" />} title="Call 911" sub="Crash, injury, a child who can't breathe" />
-          <SosRow href={`tel:${OFFICE.phone}`} icon={<Phone className="size-5" />} title="Call the office" sub={OFFICE.phone} />
+          <SosRow href={`tel:${phone}`} icon={<Phone className="size-5" />} title="Call the office" sub={phone} />
           <SosRow href="/report" onClick={() => setSos(false)} icon={<TriangleAlert className="size-5" />} title="Report an incident" sub="Four taps. The office sees it straight away." />
-          <SosRow
-            onClick={() => {
-              setSos(false);
-              setLate(true);
-            }}
-            icon={<Timer className="size-5" />}
-            title="I'm running late"
-            sub="Parents on the route see new arrival times"
-          />
+          {run.phase === "live" ? (
+            <SosRow
+              onClick={() => {
+                setSos(false);
+                setLate(true);
+              }}
+              icon={<Timer className="size-5" />}
+              title="I'm running late"
+              sub="The office and the families still waiting are told"
+            />
+          ) : null}
         </div>
       </Dialog>
 
@@ -160,7 +163,7 @@ export function LateDialog({ open, onClose }: { open: boolean; onClose: () => vo
   const run = useRun();
   const [minutes, setMinutes] = useState<number | null>(10);
   const [reason, setReason] = useState<string | null>("Traffic");
-  const remaining = route.stops.length - run.stopIndex;
+  const remaining = (run.route?.stops.length ?? 0) - run.stopIndex;
   return (
     <Dialog
       open={open}
@@ -168,7 +171,7 @@ export function LateDialog({ open, onClose }: { open: boolean; onClose: () => vo
       size="sm"
       icon={<Timer className="size-5" />}
       title="Running late"
-      description={`The office sees it now. Parents at the ${remaining} stops still to come see new arrival times in their app.`}
+      description={`The office sees it now, and the families still waiting at the ${remaining} ${remaining === 1 ? "stop" : "stops"} to come get a delay alert.`}
       footer={
         <>
           <Button variant="soft" size="sm" onClick={onClose}>
@@ -177,10 +180,9 @@ export function LateDialog({ open, onClose }: { open: boolean; onClose: () => vo
           <Button
             variant="ink"
             size="sm"
-            disabled={!minutes || !reason}
-            onClick={() => {
-              if (minutes && reason) run.dispatch({ type: "late", minutes, reason });
-              onClose();
+            disabled={!minutes || !reason || run.pending}
+            onClick={async () => {
+              if (minutes && reason && (await run.dispatch({ type: "late", minutes, reason }))) onClose();
             }}
           >
             Tell the office

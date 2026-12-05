@@ -3,89 +3,72 @@
 import Link from "next/link";
 import { useState } from "react";
 import { ArrowRight, Check, CheckCircle2, Clock3, GraduationCap, PlayCircle, X } from "lucide-react";
-import { courses } from "@rhk/fixtures";
+import { plural, type Course } from "@rhk/data";
+import { rpc } from "@rhk/data/actions";
+import { useAction, useData } from "@rhk/data/context";
 import { Badge } from "@rhk/ui/components/badge";
-import { Steps } from "@rhk/ui/components/blocks";
+import { EmptyState } from "@rhk/ui/components/blocks";
+import { Button } from "@rhk/ui/components/button";
 import { Card, CardHeader } from "@rhk/ui/components/card";
 import { Ring } from "@rhk/ui/components/charts";
+import { toast } from "@rhk/ui/components/toast";
 import { Crumb, PageHeader } from "@rhk/ui/shell/app-shell";
 import { cn } from "@rhk/ui/lib/cn";
-import { me } from "./run-store";
 
 /** Drivers only see courses the owner has approved. Drafts stay in the office. */
-export const live = courses.filter((c) => c.status === "approved");
-
-export const lessons: Record<string, { titles: string[]; quiz: { q: string; options: string[]; answer: number; why: string } }> = {
-  "co-1": {
-    titles: ["Why every tap matters", "Checking on at school", "Checking off at a stop", "When a child isn't there", "The empty-van walk"],
-    quiz: {
-      q: "The last child is home. What has to happen before the route closes?",
-      options: ["Clock out from the driver's seat", "Walk the van front to back and check every seat", "Message the office"],
-      answer: 1,
-      why: "The route can't close until every row is checked. Small children fall asleep and slide down out of sight.",
-    },
-  },
-  "co-2": {
-    titles: ["Who's on the list", "Asking for ID", "Waiting five minutes", "Nobody's there: alert the office"],
-    quiz: {
-      q: "You've waited five minutes and no approved adult is home. What do you do?",
-      options: ["Call the parent yourself", "Leave the child with a neighbor you recognize", "Tap “No approved adult” so the office calls the family, and keep the child on the van"],
-      answer: 2,
-      why: "Drivers don't call families. The office calls the parent and approved adults and tells you where to bring the child.",
-    },
-  },
-  "co-3": {
-    titles: ["Reading a medical note", "Allergies and EpiPens", "Asthma and inhalers", "Seizures", "When to call 911 first", "After an emergency"],
-    quiz: {
-      q: "A child with a peanut allergy has a swollen face and is struggling to breathe. First step?",
-      options: ["Use the EpiPen and call 911", "Call the office", "Drive to the nearest school"],
-      answer: 0,
-      why: "Breathing trouble is a 911 call. Give the EpiPen from the child's backpack, call 911, then tell the office.",
-    },
-  },
-  "co-4": {
-    titles: ["Breakdowns", "Crashes and near misses", "Behavior on the van", "Reporting in four taps", "What the office does next"],
-    quiz: {
-      q: "Two children are fighting on the van. What comes first?",
-      options: ["Pull over where it's safe, then separate them", "Keep driving and shout", "Report it at the end of the day"],
-      answer: 0,
-      why: "Stop safely first. Then report it from the app so the office can talk to both families.",
-    },
-  },
-};
-
-const doneFor = (i: number) => i < me.trainingDone;
+function useCourses() {
+  const d = useData();
+  const live = d.courses.filter((c) => c.status === "approved").sort((a, b) => a.position - b.position);
+  const isDone = (c: Course) => c.completedBy.includes(d.me.id);
+  return { live, isDone };
+}
 
 export function TrainingView() {
-  const done = live.filter((_, i) => doneFor(i)).length;
+  const { live, isDone } = useCourses();
+  const required = live.filter((c) => c.required);
+  const doneRequired = required.filter(isDone).length;
+  const allDone = required.length > 0 && doneRequired === required.length;
+
+  if (live.length === 0) {
+    return (
+      <>
+        <PageHeader title="Training" description="Short courses from the office." />
+        <Card>
+          <EmptyState icon={<GraduationCap />} title="No courses yet" body="When the office adds a course, it shows up here." />
+        </Card>
+      </>
+    );
+  }
+
   return (
     <>
-      <PageHeader title="Training" description="Short courses from the office. Required courses have to be done before you drive a route on your own." />
+      <PageHeader title="Training" description="Short courses from the office. You can't start a route until the check-on course is done." />
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <Card className="flex items-center gap-5 lg:col-span-4">
-          <Ring value={done / live.length} size={84} stroke={7} tone={done === live.length ? "good" : "warn"}>
+          <Ring value={required.length ? doneRequired / required.length : 1} size={84} stroke={7} tone={allDone ? "good" : "warn"}>
             <span className="font-display text-[20px] font-medium tabular">
-              {done}/{live.length}
+              {doneRequired}/{required.length}
             </span>
           </Ring>
           <div>
-            <p className="text-[16px] font-medium">{done === live.length ? "All required done" : "Keep going"}</p>
-            <p className="mt-0.5 text-[14px] text-ink-muted">Refreshers come up once a year. The office adds new ones as needed.</p>
+            <p className="text-[16px] font-medium">{allDone ? "All required done" : "Keep going"}</p>
+            <p className="mt-0.5 text-[14px] text-ink-muted">{allDone ? "The office adds new courses as needed." : `${plural(required.length - doneRequired, "required course")} left.`}</p>
           </div>
         </Card>
         <Card flush className="lg:col-span-8">
           <ul>
-            {live.map((c, i) => (
+            {live.map((c) => (
               <li key={c.id} className="border-b border-line last:border-0">
                 <Link href={`/training/${c.id}`} className="flex items-center gap-3.5 px-5 py-4 transition-colors hover:bg-raised/60">
-                  {doneFor(i) ? <CheckCircle2 className="size-6 shrink-0 text-good" /> : <PlayCircle className="size-6 shrink-0 text-ink" />}
+                  {isDone(c) ? <CheckCircle2 className="size-6 shrink-0 text-good" /> : <PlayCircle className="size-6 shrink-0 text-ink" />}
                   <span className="min-w-0 flex-1">
                     <span className="block text-[15px] font-medium">{c.title}</span>
                     <span className="mt-0.5 flex items-center gap-1.5 text-[13px] text-ink-muted">
-                      <Clock3 className="size-3.5" /> {c.minutes} min · {c.lessons} lessons{c.required ? " · required" : ""}
+                      <Clock3 className="size-3.5" /> {c.minutes} min · {plural(c.lessons.length, "lesson")}
+                      {c.required ? " · required" : ""}
                     </span>
                   </span>
-                  {doneFor(i) ? <Badge tone="good">Done</Badge> : <Badge tone="warn">To do</Badge>}
+                  {isDone(c) ? <Badge tone="good">Done</Badge> : <Badge tone="warn">To do</Badge>}
                   <ArrowRight className="size-4 text-ink-muted" />
                 </Link>
               </li>
@@ -98,11 +81,37 @@ export function TrainingView() {
 }
 
 export function CourseView({ id }: { id: string }) {
-  const i = live.findIndex((c) => c.id === id);
-  const c = live[i];
-  const l = lessons[id];
+  const { live, isDone } = useCourses();
+  const c = live.find((x) => x.id === id);
   const [pick, setPick] = useState<number | null>(null);
-  const done = doneFor(i);
+  const [open, setOpen] = useState(0);
+  const { run, pending } = useAction();
+
+  if (!c) {
+    return (
+      <Card className="mx-auto mt-10 max-w-md">
+        <EmptyState
+          icon={<GraduationCap />}
+          title="Course not found"
+          body="It may have been taken down by the office."
+          action={
+            <Button variant="ink" size="sm" href="/training" linkAs={Link}>
+              All courses
+            </Button>
+          }
+        />
+      </Card>
+    );
+  }
+
+  const done = isDone(c);
+  const passed = !c.quiz || pick === c.quiz.answer;
+  const finish = () =>
+    run(async () => {
+      const r = await rpc("complete_course", { p_course: c.id });
+      toast(r.ok ? `${c.title} done` : "That didn't save", { body: r.ok ? "The office can see it." : r.message, tone: r.ok ? "good" : "bad" });
+    });
+
   return (
     <>
       <Crumb>{c.title}</Crumb>
@@ -111,7 +120,7 @@ export function CourseView({ id }: { id: string }) {
           <span className="flex items-center gap-2">
             <Badge tone={done ? "good" : "warn"}>{done ? "Done" : "To do"}</Badge>
             <span className="text-[13px] text-ink-muted">
-              {c.minutes} min · {c.lessons} lessons
+              {c.minutes} min · {plural(c.lessons.length, "lesson")}
             </span>
           </span>
         }
@@ -121,51 +130,71 @@ export function CourseView({ id }: { id: string }) {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         <Card className="lg:col-span-7">
           <CardHeader title="Lessons" icon={<GraduationCap className="size-4" />} />
-          <Steps
-            className="mt-5"
-            steps={l.titles.map((t, n) => ({
-              title: t,
-              meta: `${Math.max(2, Math.round(c.minutes / c.lessons))} min`,
-              state: done ? "done" : n === 0 ? "current" : "todo",
-            }))}
-          />
+          <ol className="mt-4 flex flex-col">
+            {c.lessons.map((l, n) => (
+              <li key={l.title} className="border-b border-line last:border-0">
+                <button type="button" aria-expanded={open === n} onClick={() => setOpen(open === n ? -1 : n)} className="flex w-full items-center gap-3 py-3.5 text-left">
+                  <span className={cn("grid size-7 shrink-0 place-items-center rounded-full font-mono text-[12px]", done ? "bg-mint-soft text-good" : open === n ? "bg-ink text-cream" : "bg-raised text-ink-soft")}>
+                    {done ? <Check className="size-3.5 stroke-[3]" /> : n + 1}
+                  </span>
+                  <span className="flex-1 text-[15px] font-medium">{l.title}</span>
+                </button>
+                {open === n && l.body ? <p className="pb-4 pl-10 text-[15px] leading-relaxed text-ink-soft">{l.body}</p> : null}
+              </li>
+            ))}
+          </ol>
         </Card>
         <Card className="lg:col-span-5">
-          <CardHeader title="Quick check" subtitle="One question from this course" />
-          <p className="mt-4 text-[15px] font-medium">{l.quiz.q}</p>
-          <ul className="mt-4 flex flex-col gap-2">
-            {l.quiz.options.map((o, n) => {
-              const chosen = pick === n;
-              const right = n === l.quiz.answer;
-              return (
-                <li key={o}>
-                  <button
-                    type="button"
-                    disabled={pick !== null}
-                    onClick={() => setPick(n)}
-                    className={cn(
-                      "flex w-full items-start gap-3 rounded-2xl border p-3.5 text-left text-[14px] transition-colors",
-                      pick === null && "border-line hover:border-line-strong",
-                      pick !== null && right && "border-[color-mix(in_oklab,var(--color-good)_45%,transparent)] bg-mint-soft",
-                      pick !== null && chosen && !right && "border-[color-mix(in_oklab,var(--color-bad)_40%,transparent)] bg-coral-soft",
-                      pick !== null && !chosen && !right && "border-line opacity-60",
-                    )}
-                  >
-                    <span className="grid size-5 shrink-0 place-items-center">
-                      {pick !== null && right ? <Check className="size-4 stroke-[3] text-good" /> : pick !== null && chosen ? <X className="size-4 stroke-[3] text-bad" /> : <span className="size-4 rounded-full border border-line-strong" />}
-                    </span>
-                    {o}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-          {pick !== null ? (
-            <p className="mt-4 rounded-2xl bg-raised p-4 text-[14px] text-ink-soft">
-              <span className="font-medium text-ink">{pick === l.quiz.answer ? "Right. " : "Not quite. "}</span>
-              {l.quiz.why}
+          {c.quiz ? (
+            <>
+              <CardHeader title="Quick check" subtitle={done ? "You've passed this one" : "Answer it to finish the course"} />
+              <p className="mt-4 text-[15px] font-medium">{c.quiz.q}</p>
+              <ul className="mt-4 flex flex-col gap-2">
+                {c.quiz.options.map((o, n) => {
+                  const chosen = pick === n;
+                  const right = n === c.quiz!.answer;
+                  return (
+                    <li key={o}>
+                      <button
+                        type="button"
+                        disabled={pick !== null && passed}
+                        onClick={() => setPick(n)}
+                        className={cn(
+                          "flex w-full items-start gap-3 rounded-2xl border p-3.5 text-left text-[14px] transition-colors",
+                          pick === null && "border-line hover:border-line-strong",
+                          pick !== null && chosen && right && "border-[color-mix(in_oklab,var(--color-good)_45%,transparent)] bg-mint-soft",
+                          pick !== null && chosen && !right && "border-[color-mix(in_oklab,var(--color-bad)_40%,transparent)] bg-coral-soft",
+                          pick !== null && !chosen && "border-line hover:border-line-strong",
+                        )}
+                      >
+                        <span className="grid size-5 shrink-0 place-items-center">
+                          {chosen && right ? <Check className="size-4 stroke-[3] text-good" /> : chosen ? <X className="size-4 stroke-[3] text-bad" /> : <span className="size-4 rounded-full border border-line-strong" />}
+                        </span>
+                        {o}
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+              {pick !== null ? (
+                <p className="mt-4 rounded-2xl bg-raised p-4 text-[14px] text-ink-soft">
+                  <span className="font-medium text-ink">{passed ? "Right. " : "Not quite. Try again. "}</span>
+                  {passed ? c.quiz.why : null}
+                </p>
+              ) : null}
+            </>
+          ) : (
+            <CardHeader title="Finish the course" subtitle="Read every lesson, then mark it done." />
+          )}
+          {done ? (
+            <p className="mt-5 flex items-center gap-2 text-[14px] text-good">
+              <CheckCircle2 className="size-4" /> Done. The office can see it.
             </p>
-          ) : null}
+          ) : (
+            <Button variant="ink" size="md" className="mt-5 w-full" disabled={!passed || pending} onClick={() => void finish()}>
+              {pending ? "Saving…" : "Mark course done"}
+            </Button>
+          )}
         </Card>
       </div>
     </>

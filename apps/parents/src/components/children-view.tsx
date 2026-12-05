@@ -2,34 +2,43 @@
 
 import Link from "next/link";
 import { useState } from "react";
-import { ArrowRight, Camera, HeartPulse, Plus, Trash2, UserPlus } from "lucide-react";
-import { getChild, getRoute, getSchool, getVan, money, serviceLabel, weekdayShort, type ApprovedAdult } from "@rhk/fixtures";
+import { ArrowRight, Camera, HeartPulse, House, Plus, Trash2, UserPlus } from "lucide-react";
+import { fmtClock, fmtDate, money, plural, serviceLabel, weekdayShort, WEEKDAYS, type ApprovedAdult, type Route } from "@rhk/data";
+import { rpc } from "@rhk/data/actions";
+import { uploadPhoto } from "@rhk/data/browser";
+import { useAction } from "@rhk/data/context";
 import { Avatar } from "@rhk/ui/components/avatar";
 import { Badge } from "@rhk/ui/components/badge";
 import { Button } from "@rhk/ui/components/button";
 import { Card, CardHeader, Row } from "@rhk/ui/components/card";
 import { Dialog } from "@rhk/ui/components/dialog";
 import { Field, TextArea } from "@rhk/ui/components/field";
+import { EmptyState } from "@rhk/ui/components/blocks";
+import { toast } from "@rhk/ui/components/toast";
 import { Crumb, PageHeader } from "@rhk/ui/shell/app-shell";
 import { cn } from "@rhk/ui/lib/cn";
-import { family, kids, parent } from "./family";
+import { useFamily } from "./family";
 
 export function ChildrenView() {
+  const { d, kids } = useFamily();
   return (
     <>
       <PageHeader title="Children" description="Profiles, schedules and who may receive each child at home." />
+      {kids.length === 0 ? (
+        <Card>
+          <EmptyState icon={<UserPlus />} title="No children yet" body={`The office adds children once an application is approved. Questions? Call ${d.settings.officePhone}.`} />
+        </Card>
+      ) : null}
       <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {kids.map((k) => (
           <Link key={k.id} href={`/children/${k.id}`} className="group rounded-[22px] border border-line bg-card p-5 transition-colors hover:border-line-strong">
             <div className="flex items-center gap-4">
-              <Avatar seed={k.id} name={k.first} size={64} />
+              <Avatar seed={k.id} name={k.first} photo={k.photo} size={64} />
               <div className="min-w-0 flex-1">
                 <p className="font-display text-[24px] font-medium tracking-[-0.03em]">
                   {k.first} {k.last}
                 </p>
-                <p className="text-[14px] text-ink-muted">
-                  Age {k.age} · {k.grade} grade · {getSchool(k.schoolId).short}
-                </p>
+                <p className="text-[14px] text-ink-muted">{[k.age ? `Age ${k.age}` : null, k.grade ? `${k.grade} grade` : null, d.getSchool(k.schoolId)?.short].filter(Boolean).join(" · ")}</p>
               </div>
               <ArrowRight className="size-4 text-ink-muted transition-transform group-hover:translate-x-0.5" />
             </div>
@@ -40,11 +49,11 @@ export function ChildrenView() {
               </div>
               <div>
                 <dt className="text-ink-muted">Days</dt>
-                <dd className="mt-0.5 font-medium">{k.days.length === 5 ? "Mon–Fri" : k.days.map((d) => weekdayShort[d]).join(", ")}</dd>
+                <dd className="mt-0.5 font-medium">{k.days.length === 5 ? "Mon to Fri" : k.days.length ? k.days.map((x) => weekdayShort[x]).join(", ") : "None set"}</dd>
               </div>
               <div>
                 <dt className="text-ink-muted">Approved</dt>
-                <dd className="mt-0.5 font-medium">{k.approvedAdults.length} adults</dd>
+                <dd className="mt-0.5 font-medium">{plural(k.approvedAdults.length, "adult")}</dd>
               </div>
             </dl>
           </Link>
@@ -55,23 +64,66 @@ export function ChildrenView() {
 }
 
 export function ChildView({ id }: { id: string }) {
-  const c = getChild(id);
-  const am = c.amRouteId ? getRoute(c.amRouteId) : null;
-  const pm = c.pmRouteId ? getRoute(c.pmRouteId) : null;
-  const [adults, setAdults] = useState<ApprovedAdult[]>(c.approvedAdults);
+  const { kids } = useFamily();
+  const c = kids.find((k) => k.id === id);
+  if (!c) {
+    return (
+      <Card className="mx-auto mt-10 max-w-md">
+        <EmptyState
+          title="Child not found"
+          body="This child isn't on your family's account."
+          action={
+            <Button variant="ink" size="sm" href="/children" linkAs={Link}>
+              All children
+            </Button>
+          }
+        />
+      </Card>
+    );
+  }
+  return <ChildDetail key={c.id} id={c.id} />;
+}
+
+function ChildDetail({ id }: { id: string }) {
+  const { d, family, me, kids } = useFamily();
+  const c = kids.find((k) => k.id === id)!;
+  const { run, pending } = useAction();
+  const am = d.getRoute(c.amRouteId);
+  const pm = d.getRoute(c.pmRouteId);
+  const adults = c.approvedAdults;
   const [adding, setAdding] = useState(false);
   const [removing, setRemoving] = useState<ApprovedAdult | null>(null);
-  const [photo, setPhoto] = useState<string | undefined>(c.photo);
+  const [photo, setPhoto] = useState<string | undefined>();
   const [note, setNote] = useState(c.notes ?? "");
-  const [saved, setSaved] = useState(false);
-  const stopTime = (r: typeof am) => r?.stops.find((s) => s.kind === "home" && s.childIds.includes(c.id))?.time;
+  const school = d.getSchool(c.schoolId);
+  const stopTime = (r: Route | undefined) => r?.stops.find((s) => s.kind !== "school" && s.childIds.includes(c.id))?.time;
+  const vanName = (r: Route | undefined) => d.getVan(r?.vanId)?.name;
+
+  const savePhoto = async (f: File) => {
+    setPhoto(URL.createObjectURL(f));
+    try {
+      const path = await uploadPhoto("children", c.id, f);
+      await run(async () => {
+        const r = await rpc("set_child_photo", { p_child: c.id, p_path: path });
+        toast(r.ok ? "Photo updated" : "The photo didn't save", { body: r.ok ? "The driver sees it on the route." : r.message, tone: r.ok ? "good" : "bad" });
+      });
+    } catch {
+      setPhoto(undefined);
+      toast("The photo didn't upload", { body: "Try again, or pick a smaller photo.", tone: "bad" });
+    }
+  };
+  const saveNotes = () =>
+    run(async () => {
+      const r = await rpc("set_child_notes", { p_child: c.id, p_notes: note.trim() });
+      toast(r.ok ? "Notes saved" : "That didn't save", { body: r.ok ? "The driver sees them on the route." : r.message, tone: r.ok ? "good" : "bad" });
+    });
 
   return (
     <>
       <Crumb>{`${c.first} ${c.last}`}</Crumb>
       <div className="flex flex-col gap-5 pb-6 pt-4 sm:flex-row sm:items-center lg:pt-6">
         <label className="group relative w-fit cursor-pointer">
-          <Avatar seed={c.id} name={c.first} photo={photo} size={88} />
+          <Avatar seed={c.id} name={c.first} photo={photo ?? c.photo} size={88} />
           <span className="absolute -bottom-1 -right-1 grid size-8 place-items-center rounded-full border-2 border-canvas bg-ink text-cream transition-transform group-hover:scale-105">
             <Camera className="size-3.5" />
           </span>
@@ -82,7 +134,8 @@ export function ChildView({ id }: { id: string }) {
             aria-label={`Change ${c.first}'s photo`}
             onChange={(e) => {
               const f = e.target.files?.[0];
-              if (f) setPhoto(URL.createObjectURL(f));
+              e.target.value = "";
+              if (f) void savePhoto(f);
             }}
           />
         </label>
@@ -90,9 +143,7 @@ export function ChildView({ id }: { id: string }) {
           <h1 className="font-display text-[28px] font-medium leading-[1.08] tracking-[-0.04em] sm:text-[32px]">
             {c.first} {c.last}
           </h1>
-          <p className="mt-1.5 text-[15px] text-ink-muted">
-            Age {c.age} · {c.grade} grade · {c.teacher} · {getSchool(c.schoolId).name}
-          </p>
+          <p className="mt-1.5 text-[15px] text-ink-muted">{[c.age ? `Age ${c.age}` : null, c.grade ? `${c.grade} grade` : null, c.teacher, school?.name].filter(Boolean).join(" · ")}</p>
         </div>
       </div>
 
@@ -110,21 +161,31 @@ export function ChildView({ id }: { id: string }) {
             />
             <ul className="mt-4 flex flex-col gap-2">
               <li className="flex items-center gap-3 rounded-2xl bg-raised/60 p-3">
-                <Avatar seed={parent.id} name={parent.name} size={40} />
+                <Avatar seed={d.me.id} name={d.me.name} photo={d.me.photo} size={40} />
                 <span className="min-w-0 flex-1">
-                  <span className="block text-[15px] font-medium">{parent.name}</span>
-                  <span className="block text-[13px] text-ink-muted">Parent · you</span>
+                  <span className="block text-[15px] font-medium">{d.me.name}</span>
+                  <span className="block text-[13px] text-ink-muted">{me?.relationship || "Parent"} · you</span>
                 </span>
                 <Badge>Guardian</Badge>
               </li>
+              {family?.guardians
+                .filter((g) => g.id !== d.me.id)
+                .map((g) => (
+                  <li key={g.id} className="flex items-center gap-3 rounded-2xl bg-raised/60 p-3">
+                    <Avatar seed={g.id} name={g.name} photo={g.photo} size={40} />
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[15px] font-medium">{g.name}</span>
+                      <span className="block text-[13px] text-ink-muted">{g.relationship || "Guardian"}</span>
+                    </span>
+                    <Badge>Guardian</Badge>
+                  </li>
+                ))}
               {adults.map((a) => (
                 <li key={a.id} className="flex items-center gap-3 rounded-2xl border border-line p-3">
-                  <Avatar seed={a.id} name={a.name} size={40} />
+                  <Avatar seed={a.id} name={a.name} photo={a.photo} size={40} />
                   <span className="min-w-0 flex-1">
                     <span className="block text-[15px] font-medium">{a.name}</span>
-                    <span className="block truncate text-[13px] text-ink-muted">
-                      {a.relationship} · {a.phone} · added {a.addedOn}
-                    </span>
+                    <span className="block truncate text-[13px] text-ink-muted">{[a.relationship, a.phone, `added ${fmtDate(a.addedOn.slice(0, 10))}`].filter(Boolean).join(" · ")}</span>
                   </span>
                   <button
                     type="button"
@@ -137,7 +198,16 @@ export function ChildView({ id }: { id: string }) {
                 </li>
               ))}
             </ul>
-            {!adults.length ? <p className="mt-3 text-[14px] text-ink-muted">No one else yet. If you can&apos;t be home, add someone so the driver can hand {c.first} over.</p> : null}
+            {c.dropOffAlone ? (
+              <p className="mt-3 flex items-start gap-2.5 rounded-xl bg-raised p-3 text-[13px] text-ink-soft">
+                <House className="mt-0.5 size-4 shrink-0" />
+                <span>
+                  The office has OK&apos;d dropping {c.first} off with no adult home. To change this, <Link href="/messages" className="font-medium text-ink underline-offset-2 hover:underline">message the office</Link>.
+                </span>
+              </p>
+            ) : !adults.length ? (
+              <p className="mt-3 text-[14px] text-ink-muted">No one else yet. If you can&apos;t be home, add someone so the driver can hand {c.first} over.</p>
+            ) : null}
           </Card>
 
           <Card>
@@ -156,14 +226,11 @@ export function ChildView({ id }: { id: string }) {
               label="Notes"
               rows={3}
               value={note}
-              onChange={(e) => {
-                setNote(e.target.value);
-                setSaved(false);
-              }}
+              hint="Anything the driver should know, like where to wait or a nickname."
+              onChange={(e) => setNote(e.target.value)}
             />
             <div className="mt-3 flex items-center justify-end gap-3">
-              {saved ? <span className="text-[13px] text-good">Saved</span> : null}
-              <Button variant="outline" size="sm" disabled={note === (c.notes ?? "") || saved} onClick={() => setSaved(true)}>
+              <Button variant="outline" size="sm" disabled={note.trim() === (c.notes ?? "").trim() || pending} onClick={() => void saveNotes()}>
                 Save notes
               </Button>
             </div>
@@ -179,39 +246,34 @@ export function ChildView({ id }: { id: string }) {
                 label="Days"
                 value={
                   <span className="flex gap-1">
-                    {(["mon", "tue", "wed", "thu", "fri"] as const).map((d) => (
-                      <span key={d} className={cn("grid h-6 w-9 place-items-center rounded-md text-[12px]", c.days.includes(d) ? "bg-raised font-medium text-ink ring-1 ring-inset ring-line-strong" : "text-ink-muted/50")}>
-                        {weekdayShort[d]}
+                    {WEEKDAYS.map((wd) => (
+                      <span key={wd} className={cn("grid h-6 w-9 place-items-center rounded-md text-[12px]", c.days.includes(wd) ? "bg-raised font-medium text-ink ring-1 ring-inset ring-line-strong" : "text-ink-muted/50")}>
+                        {weekdayShort[wd]}
                       </span>
                     ))}
                   </span>
                 }
               />
-              {am ? <Row label="Morning pickup" value={`${stopTime(am)} · ${getVan(am.vanId).name}`} /> : null}
-              {pm ? <Row label="Afternoon drop-off" value={`${stopTime(pm)} · ${getVan(pm.vanId).name}`} /> : null}
-              <Row label="Home" value={`${family.address}, ${family.city}`} />
+              {am && c.service !== "pm" ? <Row label="Morning pickup" value={[stopTime(am) ? `About ${fmtClock(stopTime(am))}` : null, vanName(am)].filter(Boolean).join(" · ") || am.name} /> : null}
+              {pm && c.service !== "am" ? <Row label="Afternoon drop-off" value={[stopTime(pm) ? `About ${fmtClock(stopTime(pm))}` : null, vanName(pm)].filter(Boolean).join(" · ") || pm.name} /> : null}
+              {!am && !pm ? <Row label="Route" value="The office is placing them on a route" /> : null}
+              {family?.address ? <Row label="Home" value={[family.address, family.city].filter(Boolean).join(", ")} /> : null}
             </div>
           </Card>
-          <Card>
-            <CardHeader title="Price" />
-            <div className="mt-3">
-              <Row label={serviceLabel[c.service]} value={money(c.price)} />
-              {c.priceNote ? <Row label="Note" value={c.priceNote} /> : null}
-              <Row label="Billed" value={family.cadence === "weekly" ? "Weekly, due Fridays" : "Monthly, due the second Friday"} />
-            </div>
-          </Card>
+          {c.price !== null ? (
+            <Card>
+              <CardHeader title="Price" />
+              <div className="mt-3">
+                <Row label={serviceLabel[c.service]} value={`${money(c.price)} a ${family?.cadence === "monthly" ? "month" : "week"}`} />
+                {c.priceNote ? <Row label="Note" value={c.priceNote} /> : null}
+                <Row label="Billed" value={family?.cadence === "monthly" ? "Monthly, due the second Friday" : "Weekly, due Fridays"} />
+              </div>
+            </Card>
+          ) : null}
         </div>
       </div>
 
-      <AddAdultDialog
-        open={adding}
-        name={c.first}
-        onClose={() => setAdding(false)}
-        onAdd={(a) => {
-          setAdults((x) => [...x, a]);
-          setAdding(false);
-        }}
-      />
+      <AddAdultDialog key={String(adding)} open={adding} childId={c.id} name={c.first} onClose={() => setAdding(false)} />
       <Dialog
         open={Boolean(removing)}
         onClose={() => setRemoving(null)}
@@ -227,10 +289,15 @@ export function ChildView({ id }: { id: string }) {
             <Button
               variant="danger"
               size="sm"
-              onClick={() => {
-                setAdults((x) => x.filter((a) => a.id !== removing?.id));
-                setRemoving(null);
-              }}
+              disabled={pending}
+              onClick={() =>
+                void run(async () => {
+                  if (!removing) return;
+                  const r = await rpc("remove_approved_adult", { p_id: removing.id });
+                  toast(r.ok ? `${removing.name} removed` : "That didn't save", { body: r.ok ? undefined : r.message, tone: r.ok ? "good" : "bad" });
+                  setRemoving(null);
+                })
+              }
             >
               Remove
             </Button>
@@ -241,10 +308,26 @@ export function ChildView({ id }: { id: string }) {
   );
 }
 
-function AddAdultDialog({ open, name, onClose, onAdd }: { open: boolean; name: string; onClose: () => void; onAdd: (a: ApprovedAdult) => void }) {
+function AddAdultDialog({ open, childId, name, onClose }: { open: boolean; childId: string; name: string; onClose: () => void }) {
   const [form, setForm] = useState({ name: "", relationship: "", phone: "" });
-  const [photo, setPhoto] = useState<string>();
-  const ok = form.name.trim().split(" ").length > 1 && form.relationship.trim() && form.phone.replace(/\D/g, "").length >= 10;
+  const [photo, setPhoto] = useState<{ url: string; file: File }>();
+  const { run, pending } = useAction();
+  const ok = form.name.trim().split(/\s+/).length > 1 && form.relationship.trim() && form.phone.replace(/\D/g, "").length >= 10;
+  const add = () =>
+    run(async () => {
+      let path: string | null = null;
+      if (photo) {
+        try {
+          path = await uploadPhoto("adults", childId, photo.file);
+        } catch {
+          toast("The photo didn't upload", { body: "They're added without one. You can try again later.", tone: "info" });
+        }
+      }
+      const r = await rpc("add_approved_adult", { p_child: childId, p_name: form.name.trim(), p_relationship: form.relationship.trim(), p_phone: form.phone.trim(), p_photo: path });
+      if (!r.ok) return toast("That didn't save", { body: r.message, tone: "bad" });
+      toast(`${form.name.trim().split(" ")[0]} added`, { body: `They can receive ${name} from now on. The office has been told.` });
+      onClose();
+    });
   return (
     <Dialog
       open={open}
@@ -252,7 +335,7 @@ function AddAdultDialog({ open, name, onClose, onAdd }: { open: boolean; name: s
       size="sm"
       icon={<UserPlus className="size-5" />}
       title="Add an approved adult"
-      description={`They can receive ${name} at home. Bring photo ID: the driver may ask.`}
+      description={`They can receive ${name} at home. They should carry photo ID: the driver may ask.`}
       footer={
         <>
           <Button variant="soft" size="sm" onClick={onClose}>
@@ -261,12 +344,8 @@ function AddAdultDialog({ open, name, onClose, onAdd }: { open: boolean; name: s
           <Button
             variant="ink"
             size="sm"
-            disabled={!ok}
-            onClick={() => {
-              onAdd({ id: `aa-new-${Date.now()}`, name: form.name.trim(), relationship: form.relationship.trim(), phone: form.phone.trim(), addedOn: "Nov 20" });
-              setForm({ name: "", relationship: "", phone: "" });
-              setPhoto(undefined);
-            }}
+            disabled={!ok || pending}
+            onClick={() => void add()}
           >
             Add {form.name.split(" ")[0] || "them"}
           </Button>
@@ -277,7 +356,7 @@ function AddAdultDialog({ open, name, onClose, onAdd }: { open: boolean; name: s
         <label className="flex cursor-pointer items-center gap-3 rounded-2xl border border-dashed border-line-strong p-3 transition-colors hover:bg-raised/60">
           <span className="grid size-12 place-items-center overflow-hidden rounded-full bg-raised">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            {photo ? <img src={photo} alt="" className="size-full object-cover" /> : <Plus className="size-5 text-ink-muted" />}
+            {photo ? <img src={photo.url} alt="" className="size-full object-cover" /> : <Plus className="size-5 text-ink-muted" />}
           </span>
           <span className="text-[14px]">
             <span className="block font-medium">Add a photo</span>
@@ -289,7 +368,7 @@ function AddAdultDialog({ open, name, onClose, onAdd }: { open: boolean; name: s
             className="sr-only"
             onChange={(e) => {
               const f = e.target.files?.[0];
-              if (f) setPhoto(URL.createObjectURL(f));
+              if (f) setPhoto({ url: URL.createObjectURL(f), file: f });
             }}
           />
         </label>

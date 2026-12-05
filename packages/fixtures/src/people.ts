@@ -88,7 +88,7 @@ export const children: Child[] = [
   { id: "c-mila", familyId: "f-carter", first: "Mila", last: "Carter", age: 9, grade: "4th", schoolId: "s-cedar", teacher: "Mr. Hale", status: "active", amRouteId: "r-am-4", pmRouteId: "r-pm-4", service: "both", days: all, price: 95, approvedAdults: [], startDate: "Nov 3, 2025" },
   { id: "c-owen", familyId: "f-reed", first: "Owen", last: "Reed", age: 11, grade: "6th", schoolId: "s-river", teacher: "Mr. Diaz", status: "active", amRouteId: "r-am-3", pmRouteId: "r-pm-3", service: "both", days: all, price: 95, approvedAdults: [], startDate: "Aug 5, 2024" },
   { id: "c-kayla", familyId: "f-coleman", first: "Kayla", last: "Coleman", age: 8, grade: "3rd", schoolId: "s-cedar", teacher: "Ms. Avery", status: "paused", service: "both", days: all, price: 360, approvedAdults: [], startDate: "Sep 2, 2024" },
-  { id: "c-sam", familyId: "f-reed", first: "Sam", last: "Reed", age: 13, grade: "8th", schoolId: "s-river", teacher: "Ms. Ford", status: "active", amRouteId: "r-am-3", service: "am", days: all, price: 50, approvedAdults: [], startDate: "Aug 4, 2025" },
+  { id: "c-sam", dropOffAlone: true, familyId: "f-reed", first: "Sam", last: "Reed", age: 13, grade: "8th", schoolId: "s-river", teacher: "Ms. Ford", status: "active", amRouteId: "r-am-3", service: "am", days: all, price: 50, approvedAdults: [], startDate: "Aug 4, 2025" },
 ];
 
 export const childName = (c: Child) => `${c.first} ${c.last}`;

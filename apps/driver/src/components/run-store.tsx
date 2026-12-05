@@ -1,115 +1,27 @@
 "use client";
 
 /*
- * Today's afternoon run, held on the client so every driver screen shares it.
- * It starts where the fixtures put Marcus at 3:24 PM: three stops done, the Johnson stop next.
- * `replay()` rewinds to before clock-in so the whole flow can be walked from the start.
- * The backend will replace this with the run record and its event log.
+ * The driver's run for right now, read from the database (today's runs for this driver) and changed
+ * through the run_* database functions. Every tap is saved and reaches the office and parents live.
+ * While a run is on the road the phone's location is sent every ~10 seconds and the screen is kept awake.
  */
 
-import { createContext, useContext, useEffect, useMemo, useReducer, useState, useSyncExternalStore, type ReactNode } from "react";
-import { getChild, getFamily, getRoute, getVan, ME, runFor, type Child, type RouteStop } from "@rhk/fixtures";
-
-export const ROUTE_ID = "r-pm-2";
-export const route = getRoute(ROUTE_ID);
-export const van = getVan(route.vanId);
-const fixtureRun = runFor(ROUTE_ID)!;
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
+import { useRouter } from "next/navigation";
+import { fmtTime, type Child, type Route, type RouteStop, type Run, type Van } from "@rhk/data";
+import { useData } from "@rhk/data/context";
+import { rpc } from "@rhk/data/actions";
+import { toast } from "@rhk/ui/components/toast";
 
 export type ChildState = "waiting" | "on" | "off" | "absent" | "held";
 export type ChildRec = { state: ChildState; at?: string; by?: string };
-export type Phase = "pre" | "live" | "closing" | "closed";
-export type LogEntry = { at: string; text: string; tone?: "good" | "warn" | "bad" };
-
-export type RunState = {
-  phase: Phase;
-  clockIn?: string;
-  clockOut?: string;
-  startedAt?: string;
-  /** Index of the stop the van is at or heading to. */
-  current: number;
-  /** Real timestamp (ms) when the driver tapped "I'm here" at the current stop. */
-  arrivedAt?: number;
-  stopsDone: Record<string, string>;
-  kids: Record<string, ChildRec>;
-  late?: { minutes: number; reason: string };
-  alerts: string[];
-  log: LogEntry[];
-  odoStart?: number;
-  odoEnd?: number;
-  fuel?: number;
-};
-
-/* ---------------------------------------------------------------- mock clock */
-
-const BASE = new Date("2026-11-20T15:24:00-05:00").getTime();
-const fmt = (ms: number) => new Date(ms).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit", timeZone: "America/New_York" });
-
-/* The mock world starts at 3:24 PM when the page first runs in the browser and keeps ticking. */
-let t0 = 0;
-const mockMs = () => {
-  if (!t0) t0 = Date.now();
-  return BASE + (Date.now() - t0);
-};
-export const nowLabel = () => fmt(mockMs());
-
-const subscribeMinute = (cb: () => void) => {
-  const t = setInterval(cb, 5000);
-  return () => clearInterval(t);
-};
-
-/** Current mock time as "3:24 PM". Renders 3:24 PM on the server, then ticks in the browser. */
-export function useMockTime() {
-  return useSyncExternalStore(subscribeMinute, nowLabel, () => fmt(BASE));
-}
-
-/* ---------------------------------------------------------------- initial state */
-
-const riders = route.stops[0].childIds;
-
-function live(): RunState {
-  return {
-    phase: "live",
-    clockIn: "2:19 PM",
-    startedAt: "2:31 PM",
-    current: 3,
-    stopsDone: { "pm2-s0": "2:44 PM", "pm2-s1": "3:05 PM", "pm2-s2": "3:16 PM" },
-    kids: {
-      "c-maya": { state: "on", at: "2:42 PM" },
-      "c-eli": { state: "on", at: "2:42 PM" },
-      "c-nia": { state: "on", at: "2:43 PM" },
-      "c-kai": { state: "off", at: "3:05 PM", by: "Bao Tran · Grandfather" },
-      "c-leo": { state: "off", at: "3:16 PM", by: "Sofia Martinez · Parent" },
-    },
-    late: { minutes: 2, reason: "Traffic" },
-    alerts: [],
-    odoStart: 39876,
-    fuel: 0.5,
-    log: [
-      { at: "3:16 PM", text: "Leo handed to Sofia Martinez", tone: "good" },
-      { at: "3:05 PM", text: "Kai handed to Bao Tran", tone: "good" },
-      { at: "2:44 PM", text: "Left Pine Ridge Elementary with 5 on board" },
-      { at: "2:31 PM", text: "Route started" },
-      { at: "2:19 PM", text: "Clocked in · pre-trip check passed" },
-    ],
-  };
-}
-
-function fresh(): RunState {
-  return {
-    phase: "pre",
-    current: 0,
-    stopsDone: {},
-    kids: Object.fromEntries(riders.map((id) => [id, { state: "waiting" as ChildState }])),
-    alerts: [],
-    log: [],
-  };
-}
-
-/* ---------------------------------------------------------------- reducer */
+export type Phase = "none" | "pre" | "live" | "closing" | "closed";
+export type LogEntry = { at: string; text: string; tone?: "good" | "warn" | "bad" | "info" };
 
 type Action =
   | { type: "clockIn" }
-  | { type: "start"; odo: number; fuel: number }
+  | { type: "pretrip"; items: Record<string, boolean>; passed: boolean; odo: number | null; fuel: number | null; notes: string }
+  | { type: "start" }
   | { type: "arrive" }
   | { type: "board"; id: string }
   | { type: "absent"; id: string }
@@ -118,123 +30,171 @@ type Action =
   | { type: "undo"; id: string }
   | { type: "depart" }
   | { type: "late"; minutes: number; reason: string }
-  | { type: "close" }
-  | { type: "clockOut"; odo: number }
-  | { type: "replay" }
-  | { type: "resume" };
+  | { type: "clockOut"; odo: number | null };
 
-const first = (id: string) => getChild(id).first;
+export const stopName = (s: RouteStop) => s.label;
 
-function reducer(s: RunState, a: Action): RunState {
-  const at = nowLabel();
-  const log = (text: string, tone?: LogEntry["tone"]) => [{ at, text, tone }, ...s.log];
-  switch (a.type) {
-    case "clockIn":
-      return { ...s, clockIn: at, log: log("Clocked in") };
-    case "start":
-      return { ...s, phase: "live", startedAt: at, odoStart: a.odo, fuel: a.fuel, log: log("Route started") };
-    case "arrive":
-      return { ...s, arrivedAt: Date.now(), log: log(`Arrived at ${stopName(route.stops[s.current])}`) };
-    case "board":
-      return { ...s, kids: { ...s.kids, [a.id]: { state: "on", at } }, log: log(`${first(a.id)} on board`) };
-    case "absent":
-      return { ...s, kids: { ...s.kids, [a.id]: { state: "absent", at } }, log: log(`${first(a.id)} marked absent · office told`, "warn") };
-    case "handOff":
-      return { ...s, kids: { ...s.kids, [a.id]: { state: "off", at, by: a.by } }, log: log(`${first(a.id)} handed to ${a.by.split(" · ")[0]}`, "good") };
-    case "hold":
-      return {
-        ...s,
-        kids: { ...s.kids, [a.id]: { state: "held", at } },
-        alerts: [...s.alerts, a.id],
-        log: log(`No approved adult for ${first(a.id)} · office alerted, staying on the van`, "bad"),
-      };
-    case "undo": {
-      const stop = route.stops[s.current];
-      const back: ChildState = stop.kind === "school" ? "waiting" : "on";
-      return { ...s, kids: { ...s.kids, [a.id]: { state: back } }, alerts: s.alerts.filter((x) => x !== a.id) };
-    }
-    case "depart": {
-      const stop = route.stops[s.current];
-      const next = s.current + 1;
-      const onBoard = Object.values(s.kids).filter((k) => k.state === "on" || k.state === "held").length;
-      const text = stop.kind === "school" ? `Left ${stopName(stop)} with ${onBoard} on board` : `Left ${stopName(stop)}`;
-      return {
-        ...s,
-        stopsDone: { ...s.stopsDone, [stop.id]: at },
-        current: next,
-        arrivedAt: undefined,
-        phase: next >= route.stops.length ? "closing" : s.phase,
-        log: log(text),
-      };
-    }
-    case "late":
-      return { ...s, late: { minutes: a.minutes, reason: a.reason }, log: log(`Running ${a.minutes} min late · ${a.reason.toLowerCase()}`, "warn") };
-    case "close":
-      return { ...s, phase: "closing", current: route.stops.length };
-    case "clockOut":
-      return { ...s, phase: "closed", clockOut: at, odoEnd: a.odo, log: log("Empty-van check done · clocked out", "good") };
-    case "replay":
-      return fresh();
-    case "resume":
-      return live();
-  }
+/** Children handled at a stop: picked up at school, dropped at homes and satellite stops (or the reverse in the morning). */
+export const kidsAt = (stop: RouteStop, riding: Set<string>) => stop.childIds.filter((id) => riding.has(id));
+
+/** Is this stop a pickup? Afternoon: the school. Morning: every stop except the school. */
+export const isPickup = (route: Route, stop: RouteStop) => (route.slot === "pm" ? stop.kind === "school" : stop.kind !== "school");
+
+/** A run for today, picked in this order: on the road, clocked in, next to start, last finished. */
+function pickRun(runs: Run[], routeOf: (id: string) => Route | undefined) {
+  const order = (r: Run) => (routeOf(r.routeId)?.slot === "am" ? 0 : 1);
+  const sorted = [...runs].sort((a, b) => order(a) - order(b));
+  return (
+    sorted.find((r) => r.status === "running") ??
+    sorted.find((r) => r.status === "not_started" && r.clockIn) ??
+    sorted.find((r) => r.status === "not_started") ??
+    [...sorted].reverse().find((r) => r.status === "done")
+  );
 }
 
-/* ---------------------------------------------------------------- helpers */
-
-export const stopName = (s: RouteStop) => (s.kind === "home" ? `${s.label} home` : s.label);
-
-/** Who may receive a child at home: the family's guardians, then the approved adults. Names only. */
-export function receivers(c: Child) {
-  const fam = getFamily(c.familyId);
-  return [
-    ...fam.guardians.map((g) => ({ id: g.id, name: g.name, relationship: "Parent", seed: g.id })),
-    ...c.approvedAdults.map((a) => ({ id: a.id, name: a.name, relationship: a.relationship, seed: a.id })),
-  ];
-}
-
-/** Children handled at a stop: picked up at school, dropped at homes and satellite lots. */
-export function kidsAt(stop: RouteStop) {
-  if (stop.kind === "school") return stop.childIds;
-  if (stop.kind === "satellite") return [];
-  return stop.childIds;
-}
-
-export function stopResolved(s: RunState, stop: RouteStop) {
-  return kidsAt(stop).every((id) => {
-    const k = s.kids[id]?.state;
-    return stop.kind === "school" ? k === "on" || k === "absent" : k === "off" || k === "held";
-  });
-}
-
-/* ---------------------------------------------------------------- context */
-
-type Store = RunState & {
-  dispatch: (a: Action) => void;
-  onBoard: string[];
-  stop: RouteStop | undefined;
+type Store = {
+  run?: Run;
+  route?: Route;
+  van?: Van;
+  runs: Run[];
+  phase: Phase;
+  current: number;
+  stop?: RouteStop;
   stopIndex: number;
+  arrivedAt?: number;
+  stopsDone: Record<string, string>;
+  kids: Record<string, ChildRec>;
+  riding: Set<string>;
+  onBoard: string[];
+  log: LogEntry[];
+  late?: { minutes: number; reason: string };
+  odoStart?: number | null;
+  fuel?: number | null;
   progress: number;
+  pending: boolean;
+  dispatch: (a: Action) => Promise<boolean>;
+  child: (id: string) => Child | undefined;
 };
 
 const Ctx = createContext<Store | null>(null);
 
 export function RunProvider({ children }: { children: ReactNode }) {
-  const [s, dispatch] = useReducer(reducer, undefined, live);
+  const d = useData();
+  const router = useRouter();
+  const [pending, setPending] = useState(false);
+  const [, start] = useTransition();
+  const runs = d.todayRuns.filter((r) => r.driverId === d.me.id);
+  const run = pickRun(runs, d.getRoute);
+  const route = d.getRoute(run?.routeId);
+  const van = d.getVan(route?.vanId);
+
   const value = useMemo<Store>(() => {
-    const onBoard = Object.entries(s.kids)
+    const stops = route?.stops ?? [];
+    const doneMap = Object.fromEntries((run?.stops ?? []).filter((s) => s.doneAt).map((s) => [s.stopId, fmtTime(s.doneAt)]));
+    const current = stops.findIndex((s) => !doneMap[s.id]);
+    const idx = current === -1 ? stops.length : current;
+    const stop = stops[idx];
+    const arrived = stop ? run?.stops.find((s) => s.stopId === stop.id)?.arrivedAt : null;
+    const kids: Record<string, ChildRec> = Object.fromEntries((run?.children ?? []).map((c) => [c.childId, { state: c.state, at: c.at ? fmtTime(c.at) : undefined, by: c.receivedBy || undefined }]));
+    const riding = new Set((run?.children ?? []).map((c) => c.childId));
+    const onBoard = Object.entries(kids)
       .filter(([, k]) => k.state === "on" || k.state === "held")
       .map(([id]) => id);
-    return {
-      ...s,
-      dispatch,
-      onBoard,
-      stop: route.stops[s.current],
-      stopIndex: s.current,
-      progress: Object.keys(s.stopsDone).length / route.stops.length,
+    const lastCheck = d.checks.find((c) => c.runId === run?.id);
+    const phase: Phase = !run ? "none" : run.status === "not_started" ? "pre" : run.status === "done" ? "closed" : idx >= stops.length ? "closing" : "live";
+    const log: LogEntry[] = [...(run?.events ?? [])].reverse().map((e) => ({ at: fmtTime(e.at), text: e.text, tone: e.tone as LogEntry["tone"] }));
+
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const r = await rpc(name, args);
+      if (!r.ok) toast("That didn't save", { body: r.message, tone: "bad" });
+      return r.ok;
     };
-  }, [s]);
-  return <Ctx.Provider value={value}>{children}</Ctx.Provider>;
+
+    const dispatch = async (a: Action): Promise<boolean> => {
+      if (!run) return false;
+      setPending(true);
+      let ok = true;
+      try {
+        switch (a.type) {
+          case "clockIn": {
+            const pos = await position();
+            ok = await call("run_clock_in", { p_run: run.id, p_lat: pos?.lat ?? null, p_lng: pos?.lng ?? null });
+            break;
+          }
+          case "pretrip":
+            ok = await call("run_pretrip", { p_run: run.id, p_items: a.items, p_passed: a.passed, p_odometer: a.odo, p_fuel_level: a.fuel, p_notes: a.notes });
+            break;
+          case "start":
+            ok = await call("run_start", { p_run: run.id });
+            break;
+          case "arrive":
+            if (stop) ok = await call("run_arrive", { p_run: run.id, p_stop: stop.id });
+            break;
+          case "board":
+            ok = await call("run_child", { p_run: run.id, p_child: a.id, p_state: "on" });
+            break;
+          case "absent":
+            ok = await call("run_child", { p_run: run.id, p_child: a.id, p_state: "absent" });
+            break;
+          case "handOff":
+            ok = await call("run_child", { p_run: run.id, p_child: a.id, p_state: "off", p_by: a.by });
+            break;
+          case "hold":
+            ok = await call("run_child", { p_run: run.id, p_child: a.id, p_state: "held" });
+            break;
+          case "undo": {
+            const back = stop && route && isPickup(route, stop) ? "waiting" : "on";
+            ok = await call("run_child", { p_run: run.id, p_child: a.id, p_state: back });
+            break;
+          }
+          case "depart":
+            if (stop) ok = await call("run_depart", { p_run: run.id, p_stop: stop.id });
+            break;
+          case "late":
+            ok = await call("run_late", { p_run: run.id, p_minutes: a.minutes, p_note: a.reason });
+            break;
+          case "clockOut":
+            ok = await call("run_finish", { p_run: run.id, p_rows: {}, p_end_miles: a.odo });
+            break;
+        }
+      } finally {
+        setPending(false);
+        start(() => router.refresh());
+      }
+      return ok;
+    };
+
+    return {
+      run,
+      route,
+      van,
+      runs,
+      phase,
+      current: idx,
+      stop,
+      stopIndex: idx,
+      arrivedAt: arrived ? new Date(arrived).getTime() : undefined,
+      stopsDone: doneMap,
+      kids,
+      riding,
+      onBoard,
+      log,
+      late: run && run.lateMinutes > 0 ? { minutes: run.lateMinutes, reason: run.lateNote } : undefined,
+      odoStart: run?.startMiles ?? lastCheck?.odometer ?? null,
+      fuel: lastCheck?.fuelLevel ?? van?.fuelLevel ?? null,
+      progress: stops.length ? Object.keys(doneMap).length / stops.length : 0,
+      pending,
+      dispatch,
+      child: d.getChild,
+    };
+  }, [run, route, van, runs, d, pending, router]);
+
+  return (
+    <Ctx.Provider value={value}>
+      <LocationSender runId={value.phase === "live" || value.phase === "closing" ? run?.id : undefined} />
+      {children}
+    </Ctx.Provider>
+  );
 }
 
 export function useRun() {
@@ -243,20 +203,91 @@ export function useRun() {
   return v;
 }
 
-/** Seconds left on the five-minute wait at the current stop (null before arrival). */
+/* ---------------------------------------------------------------- location + wake lock */
+
+function position(): Promise<{ lat: number; lng: number } | null> {
+  return new Promise((resolve) => {
+    if (!("geolocation" in navigator)) return resolve(null);
+    navigator.geolocation.getCurrentPosition(
+      (p) => resolve({ lat: p.coords.latitude, lng: p.coords.longitude }),
+      () => resolve(null),
+      { enableHighAccuracy: true, timeout: 8000, maximumAge: 30000 },
+    );
+  });
+}
+
+/** While a run is live: send the phone's position every ~10 s and keep the screen on. */
+function LocationSender({ runId }: { runId?: string }) {
+  const last = useRef(0);
+  const [denied, setDenied] = useState(false);
+  const send = useCallback(
+    (p: GeolocationPosition) => {
+      if (!runId) return;
+      const now = Date.now();
+      if (now - last.current < 10_000) return;
+      last.current = now;
+      void rpc("run_location", {
+        p_run: runId,
+        p_lat: p.coords.latitude,
+        p_lng: p.coords.longitude,
+        p_heading: p.coords.heading ?? null,
+        p_speed: p.coords.speed ?? null,
+        p_accuracy: p.coords.accuracy ?? null,
+      });
+    },
+    [runId],
+  );
+
+  useEffect(() => {
+    if (!runId || !("geolocation" in navigator)) return;
+    const id = navigator.geolocation.watchPosition(send, (e) => e.code === e.PERMISSION_DENIED && setDenied(true), { enableHighAccuracy: true, maximumAge: 5000, timeout: 20000 });
+    let lock: { release: () => Promise<void> } | null = null;
+    const wake = async () => {
+      try {
+        lock = await (navigator as unknown as { wakeLock?: { request: (t: string) => Promise<{ release: () => Promise<void> }> } }).wakeLock?.request("screen") ?? null;
+      } catch {
+        lock = null;
+      }
+    };
+    void wake();
+    const onShow = () => document.visibilityState === "visible" && wake();
+    document.addEventListener("visibilitychange", onShow);
+    return () => {
+      navigator.geolocation.clearWatch(id);
+      document.removeEventListener("visibilitychange", onShow);
+      void lock?.release();
+    };
+  }, [runId, send]);
+
+  if (!runId || !denied) return null;
+  return (
+    <div role="alert" className="fixed inset-x-3 top-3 z-50 rounded-2xl border border-[color-mix(in_oklab,var(--color-bad)_30%,transparent)] bg-coral-soft px-4 py-3 text-[14px] text-ink shadow-float">
+      <span className="font-medium">Location is off.</span> Parents and the office can&apos;t see the van. Turn on location for this app in your phone&apos;s settings.
+    </div>
+  );
+}
+
+/** Seconds left on the wait at the current stop (null before arrival). */
 export function useWait(arrivedAt?: number, limit = 300) {
-  const [now, setNow] = useState(0);
+  const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     if (!arrivedAt) return;
-    const t = setInterval(() => setNow(Date.now()), 250);
+    const t = setInterval(() => setNow(Date.now()), 500);
     return () => clearInterval(t);
   }, [arrivedAt]);
   if (!arrivedAt) return null;
-  const elapsed = Math.max(0, Math.floor(((now || arrivedAt) - arrivedAt) / 1000));
+  const elapsed = Math.max(0, Math.floor((now - arrivedAt) / 1000));
   return Math.max(0, limit - elapsed);
 }
 
 export const mmss = (sec: number) => `${Math.floor(sec / 60)}:${String(sec % 60).padStart(2, "0")}`;
 
-export const me = ME.driver;
-export { fixtureRun };
+/** Is every child at this stop dealt with? */
+export function stopResolved(s: Store, stop: RouteStop) {
+  if (!s.route) return true;
+  const pickup = isPickup(s.route, stop);
+  return kidsAt(stop, s.riding).every((id) => {
+    const k = s.kids[id]?.state;
+    return pickup ? k === "on" || k === "absent" : k === "off" || k === "held" || k === "absent";
+  });
+}

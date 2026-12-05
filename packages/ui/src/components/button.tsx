@@ -30,7 +30,7 @@ const sizes: Record<Size, string> = {
 };
 
 export type ButtonProps = {
-  children: ReactNode;
+  children?: ReactNode;
   variant?: Variant;
   size?: Size;
   /** Show an arrow that nudges forward on hover. */
@@ -57,7 +57,7 @@ export const Button = forwardRef<HTMLButtonElement | HTMLAnchorElement, ButtonPr
   const inner = (
     <>
       {icon ? <span className="grid size-[18px] shrink-0 place-items-center">{icon}</span> : null}
-      <span className="whitespace-nowrap">{children}</span>
+      {children != null ? <span className="whitespace-nowrap">{children}</span> : null}
       {arrow ? (
         <ArrowRight className="size-[18px] shrink-0 transition-transform duration-150 ease-out group-hover:translate-x-0.5" />
       ) : null}
