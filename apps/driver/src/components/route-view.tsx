@@ -17,7 +17,7 @@ import { Dialog } from "@rhk/ui/components/dialog";
 import { GeoMap } from "@rhk/ui/components/geo-map";
 import { cn } from "@rhk/ui/lib/cn";
 import { LateDialog } from "./frame";
-import { isPickup, kidsAt, mmss, stopName, stopResolved, useRun, useWait, type ChildRec } from "./run-store";
+import { isPickup, kidsAt, markDirections, mmss, stopName, stopResolved, useRun, useWait, type ChildRec } from "./run-store";
 
 export function RouteView() {
   const d = useData();
@@ -116,7 +116,7 @@ function CurrentStop({ stop }: { stop: RouteStop }) {
 
   return (
     <section className="overflow-hidden rounded-[22px] border border-line bg-card">
-      <div className={cn("p-5 sm:p-6", !here && "bg-bus-400 text-[#1d1a2f]")}>
+      <div className={cn("p-5 sm:p-6", !here && "bg-bus-card text-[#1d1a2f]")}>
         <div className="flex items-center justify-between gap-3">
           <span className={cn("mono-label", here ? "text-ink-muted" : "text-[#1d1a2f]/70")}>
             Stop {run.current + 1} of {route.stops.length} · {pickup ? "Pick up" : schoolDrop ? "Drop at school" : "Drop off"}
@@ -129,7 +129,7 @@ function CurrentStop({ stop }: { stop: RouteStop }) {
         </p>
         {!here ? (
           <div className="mt-5 flex gap-2">
-            <a href={maps} target="_blank" rel="noreferrer" className="inline-flex h-12 items-center justify-center gap-2 rounded-full bg-[#1d1a2f]/[0.08] px-5 text-[15px] font-medium transition-colors hover:bg-[#1d1a2f]/[0.12]">
+            <a href={maps} target="_blank" rel="noreferrer" onClick={markDirections} className="inline-flex h-12 items-center justify-center gap-2 rounded-full bg-[#1d1a2f]/[0.08] px-5 text-[15px] font-medium transition-colors hover:bg-[#1d1a2f]/[0.12]">
               <Navigation className="size-4" /> Directions
             </a>
             <button
@@ -515,7 +515,7 @@ function NoRun() {
 function Finished() {
   const run = useRun();
   return (
-    <section className="rounded-[22px] bg-bus-400 p-6 text-[#1d1a2f]">
+    <section className="rounded-[22px] bg-bus-card p-6 text-[#1d1a2f]">
       <p className="mono-label text-[#1d1a2f]/70">{run.phase === "closed" ? "Clocked out" : "Before you clock out"}</p>
       <h2 className="mt-3 font-display text-[32px] font-medium leading-[1.02] tracking-[-0.045em]">{run.phase === "closed" ? "Route closed" : "Walk the van"}</h2>
       <p className="mt-2 text-[15px] text-[#1d1a2f]/75">{run.phase === "closed" ? "Every rider is accounted for. Thanks." : "Check every seat and row, then clock out. The route can't close until you do."}</p>

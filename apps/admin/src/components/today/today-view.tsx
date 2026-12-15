@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { AlertTriangle, ArrowRight, BadgeDollarSign, CalendarClock, ChevronRight, Download, FileText, MapPinOff, Route as RouteIcon, ShieldAlert, UserRoundX, Users, Wrench } from "lucide-react";
-import { addDays, dateOf, fmtClock, fmtDate, fmtDayLong, fmtTime, fmtWhen, money, mondayOf, owed, routeTone, weekdayOf, weekdayShort, WEEKDAYS, type Run } from "@rhk/data";
+import { addDays, dateOf, fmtClock, fmtDate, fmtDayLong, fmtTime, fmtWhen, money, mondayOf, owed, routeTone, runSignal, weekdayOf, weekdayShort, WEEKDAYS, type Run } from "@rhk/data";
 import { useData } from "@rhk/data/context";
 import { Avatar } from "@rhk/ui/components/avatar";
 import { Badge, Delta, StatusDot } from "@rhk/ui/components/badge";
@@ -88,7 +88,7 @@ export function TodayView() {
 
   const needs = [
     ...held.map((h) => ({ key: `held-${h.childId}`, icon: <UserRoundX />, tone: "bad" as const, title: `${d.getChild(h.childId)?.first ?? "A child"} is still on the van`, subtitle: `No approved adult · Route ${h.route.number}`, href: "/incidents" })),
-    ...quiet.map((q) => ({ key: `quiet-${q.run.id}`, icon: <MapPinOff />, tone: "bad" as const, title: `${d.getDriver(q.run.driverId)?.name ?? "A driver"}'s location stopped`, subtitle: `Route ${q.route.number} · check in with the driver`, href: "/live" })),
+    ...quiet.map((q) => ({ key: `quiet-${q.run.id}`, icon: <MapPinOff />, tone: "bad" as const, title: q.run.appLeftAlertedAt ? `${d.getDriver(q.run.driverId)?.name ?? "A driver"} left the driver app` : `${d.getDriver(q.run.driverId)?.name ?? "A driver"}'s location stopped`, subtitle: `Route ${q.route.number} · check in with the driver`, href: "/live" })),
     ...(openIncidents.length ? [{ key: "inc", icon: <ShieldAlert />, tone: "bad" as const, title: `${openIncidents.length} open ${openIncidents.length === 1 ? "incident" : "incidents"}`, subtitle: openIncidents[0].title, href: "/incidents" }] : []),
     ...(waitingApps.length || feePaid.length
       ? [{ key: "apps", icon: <FileText />, tone: "info" as const, title: `${waitingApps.length} new ${waitingApps.length === 1 ? "application" : "applications"}`, subtitle: `Call to confirm a route${feePaid.length ? ` · ${feePaid.length} fee paid, ready to approve` : ""}`, href: "/applications" }]
@@ -266,8 +266,8 @@ export function TodayView() {
                             <span className="mr-1.5 inline-block size-2 rounded-[3px] align-middle" style={{ background: routeTone(route) }} aria-hidden />
                             Route {route.number} <span className="font-normal text-ink-muted">· {[van?.name, drv?.name.split(" ")[0]].filter(Boolean).join(" · ") || "No van or driver"}</span>
                           </p>
-                          <Badge tone={run.quietAlertedAt && run.status === "running" ? "bad" : tone.tone} dot>
-                            {run.quietAlertedAt && run.status === "running" ? "No signal" : tone.label}
+                          <Badge tone={runSignal(run) ? "bad" : tone.tone} dot>
+                            {runSignal(run) ?? tone.label}
                           </Badge>
                         </div>
                         <SegmentBar className="mt-2.5" size="sm" value={done} total={Math.max(route.stops.length, 1)} tone={run.lateMinutes ? "bad" : "data"} label={`${done} of ${route.stops.length} stops`} />
@@ -329,7 +329,7 @@ export function TodayView() {
         {/* highlight + needs you */}
         <div className="flex flex-col gap-4 lg:col-span-2 lg:grid lg:grid-cols-2 xl:col-span-3 xl:flex">
           {lateRun ? (
-            <section className="theme-light relative flex flex-col overflow-hidden rounded-2xl bg-bus-400 p-5 text-[#1d1a2f]">
+            <section className="theme-light relative flex flex-col overflow-hidden rounded-2xl bg-bus-card p-5 text-[#1d1a2f]">
               <div className="flex items-center justify-between">
                 <span className="inline-flex items-center gap-1.5 rounded-full bg-[#1d1a2f]/10 px-2.5 py-1 text-[12px] font-medium">
                   <AlertTriangle className="size-3.5" /> Running late

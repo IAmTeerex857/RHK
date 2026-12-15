@@ -1,9 +1,9 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
-import { Bell, CalendarDays, Camera, Check, Clock3, Download, KeyRound, Lock, LogOut, MapPin, MessagesSquare, Phone, Share, ShieldCheck, Smartphone, SquarePlus, Ticket, UserCheck, X } from "lucide-react";
-import { fmtClock, fmtDate, fmtDateYear, fmtDayLong, fmtTime, fmtWhen, joinNames, type Program } from "@rhk/data";
+import { useEffect, useState } from "react";
+import { CalendarDays, Check, Clock3, KeyRound, LogOut, Mail, MapPin, MessagesSquare, Phone, Siren, Ticket, UserCheck, X } from "lucide-react";
+import { fmtClock, fmtDate, fmtDayLong, fmtPhone, fmtTime, fmtWhen, joinNames, type Program } from "@rhk/data";
 import { rpc, upsert } from "@rhk/data/actions";
 import { changePassword, signOut } from "@rhk/data/auth-actions";
 import { browserClient, uploadPhoto } from "@rhk/data/browser";
@@ -11,8 +11,8 @@ import { useAction } from "@rhk/data/context";
 import { Avatar } from "@rhk/ui/components/avatar";
 import { Badge } from "@rhk/ui/components/badge";
 import { EmptyState } from "@rhk/ui/components/blocks";
-import { Button } from "@rhk/ui/components/button";
-import { Card, CardHeader, Row } from "@rhk/ui/components/card";
+import { Group, InstallItem, Item, ProfileHead } from "@rhk/ui/components/account";
+import { Card } from "@rhk/ui/components/card";
 import { Composer, Thread, type ChatMessage } from "@rhk/ui/components/chat";
 import { Switch } from "@rhk/ui/components/controls";
 import { Tabs } from "@rhk/ui/components/segmented";
@@ -291,7 +291,7 @@ function HistoryItem({ group, name }: { group: RideGroup; name: (id: string) => 
 /* ------------------------------------------------------------------ account */
 
 const alertPrefs = [
-  { key: "rides", label: "Pickups and drop-offs", description: "When your children get on and off the van" },
+  { key: "rides", label: "Pickups and drop-offs" },
   { key: "messages", label: "Replies from the office" },
   { key: "bills", label: "New bills" },
 ];
@@ -302,7 +302,6 @@ export function AccountView() {
   const [pwOpen, setPwOpen] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [prefs, setPrefs] = useState<Record<string, boolean>>({});
-  const file = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     void browserClient()
@@ -335,102 +334,48 @@ export function AccountView() {
     }
   };
 
+  const home = family ? [family.address, family.city].filter(Boolean).join(", ") : "";
+
   return (
-    <>
-      <PageHeader title="Account" description="Your details, alerts and sign-in." />
-      <div className="grid grid-cols-1 items-start gap-4 lg:grid-cols-2">
-        <div className="flex flex-col gap-4">
-          <Card>
-            <div className="flex items-center gap-3.5">
-              <button
-                type="button"
-                onClick={() => file.current?.click()}
-                disabled={uploading}
-                aria-label="Change your photo"
-                className="relative shrink-0 rounded-full focus-visible:outline-2 focus-visible:outline-offset-2"
-              >
-                <Avatar seed={d.me.id} name={d.me.name} photo={d.me.photo} size={56} />
-                <span className="absolute -bottom-0.5 -right-0.5 grid size-6 place-items-center rounded-full border border-line bg-card text-ink shadow-subtle">
-                  <Camera className="size-3.5" />
-                </span>
-              </button>
-              <input
-                ref={file}
-                type="file"
-                accept="image/*"
-                className="sr-only"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  e.target.value = "";
-                  if (f) void savePhoto(f);
-                }}
-              />
-              <div className="min-w-0">
-                <p className="text-[16px] font-medium">{d.me.name}</p>
-                <p className="truncate text-[14px] text-ink-muted">
-                  {uploading ? "Uploading photo…" : family ? [`${family.name} family`, me?.relationship, family.joined ? `since ${fmtDateYear(family.joined)}` : null].filter(Boolean).join(" · ") : "Parent"}
-                </p>
-              </div>
-            </div>
-            <div className="mt-4">
-              <Row label="Email" value={<span className="block max-w-[220px] truncate">{d.me.email}</span>} />
-              <Row label="Phone" value={d.me.phone || "Not on file"} />
-              {family ? <Row label="Home" value={[family.address, family.city].filter(Boolean).join(", ") || "Not on file"} /> : null}
-              {family?.emergency.name ? <Row label="Emergency contact" value={[family.emergency.name, family.emergency.relationship].filter(Boolean).join(" · ")} /> : null}
-            </div>
-            <p className="mt-3 flex items-start gap-2 text-[13px] text-ink-muted">
-              <Lock className="mt-0.5 size-3.5 shrink-0" />
-              To change your phone, address or emergency contact, message the office. Routes depend on them.
-            </p>
-          </Card>
+    <div className="max-w-[640px]">
+      <ProfileHead
+        id={d.me.id}
+        name={d.me.name}
+        photo={d.me.photo}
+        meta={family ? [`${family.name} family`, me?.relationship].filter(Boolean).join(" · ") : "Parent"}
+        onPhoto={(f) => void savePhoto(f)}
+        uploading={uploading}
+      />
 
-          <Card>
-            <CardHeader title="Alerts" icon={<Bell className="size-4" />} subtitle="Shown under the bell in this app. Safety alerts, like a late van or no one home at drop-off, always come through." />
-            <div className="mt-5 flex flex-col gap-5">
-              {alertPrefs.map((p) => (
-                <Switch key={p.key} checked={prefs[p.key] ?? true} onChange={(v) => void setPref(p.key, v)} label={p.label} description={p.description} />
-              ))}
-            </div>
-          </Card>
-        </div>
+      <div className="flex flex-col gap-6">
+        <Group
+          title="Contact"
+          footer={
+            <Link href="/messages" className="font-medium text-ink underline-offset-2 hover:underline">
+              Message the office to change these
+            </Link>
+          }
+        >
+          <Item icon={<Mail />} label="Email" value={d.me.email} />
+          <Item icon={<Phone />} label="Phone" value={d.me.phone ? fmtPhone(d.me.phone) : "Not on file"} />
+          {family ? <Item icon={<MapPin />} label="Home" value={home || "Not on file"} /> : null}
+          {family?.emergency.name ? <Item icon={<Siren />} label="Emergency contact" value={family.emergency.name} /> : null}
+        </Group>
 
-        <div className="flex flex-col gap-4">
-          <Card>
-            <CardHeader title="Add the app to your home screen" icon={<Smartphone className="size-4" />} subtitle="So it opens full screen, like any other app." />
-            <ol className="mt-4 flex flex-col gap-3 text-[14px]">
-              {[
-                { icon: <Share className="size-4" />, text: "Tap Share in Safari, or the menu in Chrome" },
-                { icon: <SquarePlus className="size-4" />, text: "Choose “Add to Home Screen”" },
-                { icon: <Download className="size-4" />, text: "Open Rush Hour Kids from your home screen" },
-              ].map((s) => (
-                <li key={s.text} className="flex items-center gap-3">
-                  <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-raised">{s.icon}</span>
-                  {s.text}
-                </li>
-              ))}
-            </ol>
-          </Card>
+        <Group title="Alerts" footer="Safety alerts, like a late van, always come through.">
+          {alertPrefs.map((p) => (
+            <Item key={p.key} label={p.label} control={<Switch checked={prefs[p.key] ?? true} onChange={(v) => void setPref(p.key, v)} />} />
+          ))}
+        </Group>
 
-          <Card>
-            <CardHeader title="Sign-in" icon={<ShieldCheck className="size-4" />} />
-            <div className="mt-3">
-              <Row label="Method" value="Password + emailed code" />
-            </div>
-            <div className="mt-4 flex flex-wrap gap-2">
-              <Button variant="outline" size="sm" icon={<KeyRound className="size-4" />} onClick={() => setPwOpen(true)}>
-                Change password
-              </Button>
-              <Button variant="outline" size="sm" icon={<UserCheck className="size-4" />} href="/welcome" linkAs={Link}>
-                Run setup again
-              </Button>
-              <Button variant="ghost" size="sm" icon={<LogOut className="size-4" />} onClick={() => void signOut()}>
-                Sign out
-              </Button>
-            </div>
-          </Card>
-        </div>
+        <Group>
+          <InstallItem appName="Rush Hour Kids" />
+          <Item icon={<KeyRound />} label="Change password" onClick={() => setPwOpen(true)} />
+          <Item icon={<UserCheck />} label="Run setup again" href="/welcome" linkAs={Link} />
+          <Item icon={<LogOut />} label="Sign out" tone="bad" onClick={() => void signOut()} />
+        </Group>
       </div>
       <ChangePasswordDialog open={pwOpen} onClose={() => setPwOpen(false)} onSave={changePassword} />
-    </>
+    </div>
   );
 }

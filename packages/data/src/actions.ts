@@ -6,6 +6,7 @@
  * surface small.
  */
 
+import { refresh } from "next/cache";
 import { requireSession } from "./server";
 
 export type Result<T = unknown> = { ok: true; data?: T; id?: string } | { ok: false; message: string };
@@ -44,6 +45,15 @@ const TABLES = new Set([
   "runs",
 ]);
 
+/** Reads, GPS pings and mark-as-read calls: these don't reload the page (they run often or change nothing on screen). */
+const QUIET_RPCS = new Set(["run_location", "run_app_state", "my_ride_history", "my_ride_progress", "driver_receivers", "mark_announcement_read", "mark_conversation_read", "mark_notifications_read"]);
+
+/** Success: reload the page data on the screen that called the action, so lists update without a manual reload. */
+function done<T>(r: T): T {
+  refresh();
+  return r;
+}
+
 const RPCS = new Set([
   "report_absence",
   "cancel_absence",
@@ -65,6 +75,7 @@ const RPCS = new Set([
   "run_pretrip",
   "run_start",
   "run_location",
+  "run_app_state",
   "run_arrive",
   "run_depart",
   "run_child",
@@ -98,7 +109,7 @@ export async function save(table: string, values: Record<string, unknown>, id?: 
     const { data, error } = await q;
     if (error) return { ok: false, message: friendly(error) };
     if (id && !data) return { ok: false, message: "You don't have access to change that." };
-    return { ok: true, data, id: (data as { id?: string } | null)?.id };
+    return done({ ok: true, data, id: (data as { id?: string } | null)?.id });
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : "Something went wrong." };
   }
@@ -110,7 +121,7 @@ export async function upsert(table: string, values: Record<string, unknown> | Re
   try {
     const { sb } = await requireSession();
     const { error } = await sb.from(table).upsert(values, { onConflict });
-    return error ? { ok: false, message: friendly(error) } : { ok: true };
+    return error ? { ok: false, message: friendly(error) } : done({ ok: true });
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : "Something went wrong." };
   }
@@ -123,7 +134,7 @@ export async function remove(table: string, match: Record<string, string>): Prom
     let q = sb.from(table).delete();
     for (const [k, v] of Object.entries(match)) q = q.eq(k, v);
     const { error } = await q;
-    return error ? { ok: false, message: friendly(error) } : { ok: true };
+    return error ? { ok: false, message: friendly(error) } : done({ ok: true });
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : "Something went wrong." };
   }
@@ -134,7 +145,9 @@ export async function rpc<T = unknown>(name: string, args: Record<string, unknow
   try {
     const { sb } = await requireSession();
     const { data, error } = await sb.rpc(name, args);
-    return error ? { ok: false, message: friendly(error) } : { ok: true, data: data as T };
+    if (error) return { ok: false, message: friendly(error) };
+    const out = { ok: true as const, data: data as T };
+    return QUIET_RPCS.has(name) ? out : done(out);
   } catch (e) {
     return { ok: false, message: e instanceof Error ? e.message : "Something went wrong." };
   }

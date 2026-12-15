@@ -109,3 +109,16 @@ export function greeting(now = new Date()) {
   const h = Number(new Intl.DateTimeFormat("en-US", { hour: "numeric", hourCycle: "h23", timeZone: TZ }).format(now));
   return h < 12 ? "Good morning" : h < 17 ? "Good afternoon" : "Good evening";
 }
+
+/** A US number as (470) 555-0142; anything that isn't 10 digits comes back as typed. */
+export function fmtPhone(s: string | null | undefined) {
+  const n = (s ?? "").replace(/\D/g, "").replace(/^1(?=\d{10}$)/, "");
+  return n.length === 10 ? `(${n.slice(0, 3)}) ${n.slice(3, 6)}-${n.slice(6)}` : (s ?? "");
+}
+
+/** What the office sees when a running van stops reporting: null while all is well. */
+export function runSignal(r: { status: string; quietAlertedAt: string | null; appLeftAlertedAt: string | null; appLeftReason: string | null }) {
+  if (r.status !== "running") return null;
+  if (r.appLeftAlertedAt) return r.appLeftReason === "directions" ? ("Directions open" as const) : ("Left the app" as const);
+  return r.quietAlertedAt ? ("No signal" as const) : null;
+}

@@ -421,7 +421,7 @@ function UserMenu({ user, href, onSignOut }: { user: ShellUser; href: string; on
         </button>
       )}
       items={[
-        { label: user.email, icon: <User />, onSelect: () => (window.location.href = href) },
+        { label: user.email, icon: <User />, onSelect: () => (window.location.href = href === "/settings" ? "/settings?tab=account" : href) },
         { label: href === "/settings" ? "Settings" : "Account", icon: <Settings />, onSelect: () => (window.location.href = href) },
         "divider",
         { label: "Sign out", icon: <LogOut />, onSelect: () => (onSignOut ? onSignOut() : (window.location.href = "/sign-in?reason=signed-out")) },

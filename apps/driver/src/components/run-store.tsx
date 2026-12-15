@@ -216,7 +216,13 @@ function position(): Promise<{ lat: number; lng: number } | null> {
   });
 }
 
-/** While a run is live: send the phone's position every ~10 s and keep the screen on. */
+let directionsAt = 0;
+/** Call when the driver opens directions in another app, so the office alert says so. */
+export function markDirections() {
+  directionsAt = Date.now();
+}
+
+/** While a run is live: send the phone's position every ~10 s, keep the screen on, and tell the office if the app is left. */
 function LocationSender({ runId }: { runId?: string }) {
   const last = useRef(0);
   const [denied, setDenied] = useState(false);
@@ -250,11 +256,26 @@ function LocationSender({ runId }: { runId?: string }) {
       }
     };
     void wake();
-    const onShow = () => document.visibilityState === "visible" && wake();
-    document.addEventListener("visibilitychange", onShow);
+    // The office is alerted if the app stays in the background (closed, another app, phone locked).
+    // A beacon still gets out while the page is being hidden; a normal request may not.
+    const left = () => {
+      const reason = Date.now() - directionsAt < 10_000 ? "directions" : "";
+      navigator.sendBeacon?.("/api/app-state", new Blob([JSON.stringify({ run: runId, open: false, reason })], { type: "application/json" }));
+    };
+    const back = () => void rpc("run_app_state", { p_run: runId, p_open: true });
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") {
+        void wake();
+        back();
+      } else left();
+    };
+    back();
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", left);
     return () => {
       navigator.geolocation.clearWatch(id);
-      document.removeEventListener("visibilitychange", onShow);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", left);
       void lock?.release();
     };
   }, [runId, send]);

@@ -88,7 +88,7 @@ export function StartView() {
               type="button"
               disabled={run.pending}
               onClick={() => run.dispatch({ type: "clockIn" })}
-              className="flex h-14 w-full items-center justify-between rounded-2xl bg-bus-400 px-5 text-[#1d1a2f] transition-transform active:scale-[0.99] disabled:opacity-60"
+              className="flex h-14 w-full items-center justify-between rounded-2xl bg-bus-card px-5 text-[#1d1a2f] transition-transform active:scale-[0.99] disabled:opacity-60"
             >
               <span className="flex items-center gap-2.5 text-[16px] font-medium">
                 <Clock3 className="size-5" /> {run.pending ? "Clocking in…" : "Clock in"}
@@ -231,7 +231,8 @@ export function StartView() {
         </Section>
       </ol>
 
-      <div className="sticky bottom-[96px] mt-5 lg:bottom-6">
+      {ready ? <p className="mt-5 text-center text-[14px] text-ink-muted">Keep this app open until the last stop. The office is alerted if you leave it.</p> : null}
+      <div className="sticky bottom-[96px] mt-3 lg:bottom-6">
         {ready ? (
           <SlideToConfirm
             label={`Slide to start Route ${route.number}`}

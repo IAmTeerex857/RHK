@@ -14,6 +14,8 @@
   --color-bus-500: #f5b301;
   --color-bus-600: #d99a00;
   --color-bus-700: #a87400;
+  /* Large yellow cards inside the apps: calmer than bus-400 so a whole panel of it doesn't glare. */
+  --color-bus-card: #fcdc78;
 
   --color-ink: #1d1a2f;
   --color-ink-soft: #4a4660;
@@ -130,7 +132,7 @@
    * on yellow reads; light ink would not), the ink panels (they are already dark), maps and
    * pictures of real light screens. Inside them every token is back to its light value.
    */
-  .dark :is(.theme-light, .bg-bus-300, .bg-bus-400, .bg-bus-500, .bg-mint, .bg-coral, .bg-sky, .bg-lilac) {
+  .dark :is(.theme-light, .bg-bus-card, .bg-bus-300, .bg-bus-400, .bg-bus-500, .bg-mint, .bg-coral, .bg-sky, .bg-lilac) {
     color-scheme: light;
     --color-cream: #ffffff;
     --color-card: #ffffff;

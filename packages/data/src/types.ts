@@ -164,6 +164,10 @@ export type Run = {
   endMiles: number | null;
   last: { lat: number; lng: number; heading: number | null; at: string } | null;
   quietAlertedAt: string | null;
+  /** Set while the driver app is in the background (closed, another app open, or the phone locked). */
+  appLeftAt: string | null;
+  appLeftReason: "directions" | null;
+  appLeftAlertedAt: string | null;
   stops: { stopId: ID; arrivedAt: string | null; doneAt: string | null }[];
   children: { childId: ID; state: RunChildState; at: string | null; onAt: string | null; receivedBy: string }[];
   events: { at: string; text: string; tone: string }[];

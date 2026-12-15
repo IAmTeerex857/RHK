@@ -16,22 +16,23 @@
     "lint": "echo skip"
   },
   "peerDependencies": {
+    "next": ">=16",
     "react": "^19",
-    "react-dom": "^19",
-    "next": ">=16"
+    "react-dom": "^19"
   },
   "dependencies": {
     "@blobatar/react": "2.7.0",
     "blobatar": "2.7.0",
     "clsx": "^2.1.1",
     "lucide-react": "^1.66.0",
+    "maplibre-gl": "6.20.0",
     "motion": "^14.9.0",
     "tailwind-merge": "^3.3.1"
   },
   "devDependencies": {
     "@types/react": "^19",
     "@types/react-dom": "^19",
-    "typescript": "^5",
-    "next": "16.4.6"
+    "next": "16.4.6",
+    "typescript": "^5"
   }
 }

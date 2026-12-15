@@ -36,7 +36,7 @@ export function HomeView() {
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
         {/* today's ride */}
         {activeRide && status ? (
-          <section className="relative flex flex-col overflow-hidden rounded-[22px] bg-bus-400 p-5 text-[#1d1a2f] sm:p-6 lg:col-span-7">
+          <section className="relative flex flex-col overflow-hidden rounded-[22px] bg-bus-card p-5 text-[#1d1a2f] sm:p-6 lg:col-span-7">
             <div className="flex items-center justify-between gap-3">
               <span className="inline-flex items-center gap-2 rounded-full bg-[#1d1a2f]/[0.08] px-3 py-1 text-[13px] font-medium">
                 {activeRide.run.status === "running" ? <span className="size-2 animate-pulse rounded-full bg-[#1d1a2f]" /> : null}

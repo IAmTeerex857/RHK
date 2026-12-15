@@ -1,8 +1,8 @@
 "use server";
 
 /*
- * Address → coordinates for maps and arrival times. Uses Google Geocoding when GOOGLE_MAPS_SERVER_KEY is
- * set, otherwise the free US Census geocoder (US street addresses, no key).
+ * Address → coordinates for maps and arrival times, from the free US Census geocoder (US street
+ * addresses, no account or key).
  */
 
 import { requireSession } from "./server";
@@ -10,14 +10,7 @@ import { requireSession } from "./server";
 export async function geocode(address: string): Promise<{ lat: number; lng: number } | null> {
   const q = address.trim();
   if (q.length < 6) return null;
-  const key = process.env.GOOGLE_MAPS_SERVER_KEY;
   try {
-    if (key) {
-      const r = await fetch(`https://maps.googleapis.com/maps/api/geocode/json?address=${encodeURIComponent(q)}&region=us&key=${key}`, { cache: "no-store" });
-      const j = await r.json();
-      const loc = j?.results?.[0]?.geometry?.location;
-      if (loc) return { lat: loc.lat, lng: loc.lng };
-    }
     const r = await fetch(`https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?address=${encodeURIComponent(q)}&benchmark=Public_AR_Current&format=json`, { cache: "no-store" });
     const j = await r.json();
     const m = j?.result?.addressMatches?.[0]?.coordinates;

@@ -4,7 +4,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { Layers, Map as MapIcon, MessageSquare, Phone, Users } from "lucide-react";
-import { ago, fmtClock, fmtTime, routeTone } from "@rhk/data";
+import { ago, fmtClock, fmtTime, routeTone, runSignal } from "@rhk/data";
 import { useData, useVanPositions } from "@rhk/data/context";
 import { Avatar, AvatarStack } from "@rhk/ui/components/avatar";
 import { Badge, StatusDot } from "@rhk/ui/components/badge";
@@ -99,8 +99,8 @@ export function LiveView() {
                       <p className="truncate text-[14px] font-medium">{rt.name}</p>
                       <p className="truncate text-[13px] text-ink-muted">{[d.getVan(rt.vanId)?.name, dr?.name].filter(Boolean).join(" · ")}</p>
                     </div>
-                    <Badge tone={r.quietAlertedAt && r.status === "running" ? "bad" : t.tone} dot>
-                      {r.quietAlertedAt && r.status === "running" ? "No signal" : t.label}
+                    <Badge tone={runSignal(r) ? "bad" : t.tone} dot>
+                      {runSignal(r) ?? t.label}
                     </Badge>
                   </div>
                   <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-raised">
@@ -181,8 +181,14 @@ export function LiveView() {
                     </IconButton>
                   ) : null}
                 </div>
-                {run.quietAlertedAt && run.status === "running" ? (
-                  <p className="mt-3 rounded-xl bg-coral-soft px-3 py-2 text-[13px] text-ink">Location stopped updating {pos ? ago(pos.at) : ""}. The app may be closed or the phone off.</p>
+                {runSignal(run) ? (
+                  <p className="mt-3 rounded-xl bg-coral-soft px-3 py-2 text-[13px] text-ink">
+                    {run.appLeftAlertedAt && run.appLeftAt
+                      ? run.appLeftReason === "directions"
+                        ? `${driver?.name.split(" ")[0] ?? "The driver"} opened directions in another app ${ago(run.appLeftAt)}. The van's position is paused until they come back.`
+                        : `${driver?.name.split(" ")[0] ?? "The driver"} left the driver app ${ago(run.appLeftAt)}. The van's position is paused. Check in with them.`
+                      : `Location stopped updating ${pos ? ago(pos.at) : ""}. The app may be closed or the phone off.`}
+                  </p>
                 ) : null}
                 <div className="mt-4 max-h-[200px] overflow-y-auto pr-1">
                   {route.stops.length ? (

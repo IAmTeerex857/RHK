@@ -302,7 +302,7 @@ function RunHero({ className }: { className?: string }) {
           : { href: "/route", label: "Continue route" };
 
   return (
-    <section className={cn("relative flex flex-col overflow-hidden rounded-[22px] bg-bus-400 p-5 text-[#1d1a2f] sm:p-6", className)}>
+    <section className={cn("relative flex flex-col overflow-hidden rounded-[22px] bg-bus-card p-5 text-[#1d1a2f] sm:p-6", className)}>
       <div className="flex items-center justify-between gap-3">
         <span className="inline-flex items-center gap-2 rounded-full bg-[#1d1a2f]/[0.08] px-3 py-1 text-[13px] font-medium">
           {run.phase === "live" ? <span className="size-2 animate-pulse rounded-full bg-[#1d1a2f]" /> : null}

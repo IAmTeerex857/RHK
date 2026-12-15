@@ -1,18 +1,20 @@
 "use client";
 
 /*
- * A map of real places (lat/lng). With NEXT_PUBLIC_GOOGLE_MAPS_KEY set it is a Google map; without it,
- * the stops are projected onto the drawn RouteMap so positions and order are still true to life.
+ * A map of real places (lat/lng): MapLibre with OpenFreeMap street tiles (no account or key). If the
+ * browser can't draw it (no WebGL), the stops are projected onto the drawn RouteMap instead, so
+ * positions and order are still true to life.
  */
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { MapPinOff } from "lucide-react";
 import { RouteMap, type MapStop } from "./blocks";
+import type { GeoJSONSource, Map as MlMap, Marker as MlMarker } from "maplibre-gl";
+import "maplibre-gl/dist/maplibre-gl.css";
 import { cn } from "../lib/cn";
 
-declare const process: { env: Record<string, string | undefined> };
-const KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_KEY;
-const MAP_ID = process.env.NEXT_PUBLIC_GOOGLE_MAP_ID;
+const MAPLIBRE = "6.20.0";
+const STYLE = "https://tiles.openfreemap.org/styles/positron";
 
 export type GeoPoint = { id: string; lat: number | null; lng: number | null; label: string; state: MapStop["state"]; title?: string };
 export type GeoVan = { id: string; lat: number; lng: number; label: string; tone: "good" | "warn" | "bad" | "data"; color?: string };
@@ -41,7 +43,7 @@ export function GeoMap(props: Props) {
       </div>
     );
   }
-  return KEY ? <GoogleGeoMap {...props} /> : <DrawnGeoMap {...props} />;
+  return <StreetMap {...props} />;
 }
 
 /* ------------------------------------------------------------------ drawn (no key) */
@@ -77,108 +79,168 @@ function DrawnGeoMap({ points, vans = [], path, color, labels, className }: Prop
   );
 }
 
-/* ------------------------------------------------------------------ Google */
+/* ------------------------------------------------------------------ street map */
 
-type G = any; // eslint-disable-line @typescript-eslint/no-explicit-any
-let loader: Promise<G> | null = null;
+type Lib = typeof import("maplibre-gl");
+let lib: Promise<Lib> | null = null;
 
-function loadGoogle(): Promise<G> {
-  const w = window as unknown as { google?: { maps?: G }; __rhkMapsReady?: () => void };
-  if (w.google?.maps?.importLibrary) return Promise.resolve(w.google.maps);
-  loader ??= new Promise((resolve, reject) => {
-    w.__rhkMapsReady = () => resolve(w.google!.maps);
-    const s = document.createElement("script");
-    s.src = `https://maps.googleapis.com/maps/api/js?key=${KEY}&v=weekly&loading=async&callback=__rhkMapsReady`;
-    s.async = true;
-    s.onerror = () => reject(new Error("Google Maps didn't load"));
-    document.head.appendChild(s);
+function loadLib(): Promise<Lib> {
+  lib ??= import("maplibre-gl").then((m) => {
+    // The worker can't be found next to a bundled chunk, so it loads from the same pinned version on a CDN.
+    m.setWorkerUrl(`https://cdn.jsdelivr.net/npm/maplibre-gl@${MAPLIBRE}/dist/maplibre-gl-worker.mjs`);
+    return m;
   });
-  return loader;
+  return lib;
 }
 
 const fill = { school: "#1c1c1a", done: "#2f9e6b", next: "", todo: "#ffffff" } as Record<string, string>;
 const vanFill = { good: "#2f9e6b", warn: "#d98a00", bad: "#d64545", data: "#3b6fd6" } as const;
 
-function GoogleGeoMap({ points, vans = [], path, color = "#3b6fd6", className }: Props) {
+/** The map draws lines in WebGL, which can't read CSS variables: turn var(--x) into its value. */
+function cssColor(c: string) {
+  const m = c.match(/^var\((--[^),\s]+)/);
+  if (!m) return c;
+  return getComputedStyle(document.documentElement).getPropertyValue(m[1]).trim() || "#3b6fd6";
+}
+
+function stopEl(p: GeoPoint, color: string) {
+  const el = document.createElement("div");
+  const dark = p.state === "school" || p.state === "done" || p.state === "next";
+  el.title = p.title ?? p.label;
+  el.textContent = p.label;
+  Object.assign(el.style, {
+    width: "24px",
+    height: "24px",
+    borderRadius: "999px",
+    display: "grid",
+    placeItems: "center",
+    font: "600 11px/1 var(--font-sans, system-ui)",
+    color: dark ? "#ffffff" : "#1c1c1a",
+    background: p.state === "next" ? color : (fill[p.state] ?? "#ffffff"),
+    border: "1.5px solid #1c1c1a",
+    boxShadow: "0 1px 2px rgb(0 0 0 / 0.2)",
+  });
+  return el;
+}
+
+function vanEl(v: GeoVan) {
+  const el = document.createElement("div");
+  el.title = v.label;
+  el.textContent = v.label.replace(/^Van\s*/i, "V");
+  Object.assign(el.style, {
+    width: "30px",
+    height: "30px",
+    borderRadius: "999px",
+    display: "grid",
+    placeItems: "center",
+    font: "700 11px/1 var(--font-sans, system-ui)",
+    color: "#ffffff",
+    background: v.color ?? vanFill[v.tone],
+    border: "2.5px solid #ffffff",
+    boxShadow: "0 2px 6px rgb(0 0 0 / 0.25)",
+    transition: "transform 0.2s",
+  });
+  return el;
+}
+
+function StreetMap({ points, vans = [], path, color = "#3b6fd6", className }: Props) {
   const el = useRef<HTMLDivElement>(null);
-  const map = useRef<G>(null);
-  const layers = useRef<G[]>([]);
+  const map = useRef<MlMap | null>(null);
+  const m = useRef<Lib | null>(null);
+  const stopMarks = useRef<MlMarker[]>([]);
+  const vanMarks = useRef(new globalThis.Map<string, MlMarker>());
   const fitted = useRef(false);
+  const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
-    loadGoogle()
-      .then(async (maps) => {
+    let ro: ResizeObserver | null = null;
+    loadLib()
+      .then((maplibre) => {
         if (cancelled || !el.current || map.current) return;
-        const { Map } = await maps.importLibrary("maps");
-        map.current = new Map(el.current, {
-          center: { lat: 33.75, lng: -84.75 },
+        m.current = maplibre;
+        const mp = new maplibre.Map({
+          container: el.current,
+          style: STYLE,
+          center: [-84.75, 33.75],
           zoom: 11,
-          disableDefaultUI: true,
-          zoomControl: true,
-          gestureHandling: "cooperative",
-          clickableIcons: false,
-          ...(MAP_ID ? { mapId: MAP_ID } : {}),
+          attributionControl: { compact: true },
+          cooperativeGestures: true,
+          dragRotate: false,
+          pitchWithRotate: false,
+          touchPitch: false,
         });
-        draw();
+        mp.touchZoomRotate.disableRotation();
+        mp.addControl(new maplibre.NavigationControl({ showCompass: false }), "top-right");
+        mp.on("load", () => {
+          mp.addSource("route", { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+          mp.addLayer({ id: "route", type: "line", source: "route", layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": cssColor(color), "line-width": 4, "line-opacity": 0.9 } });
+          setReady(true);
+        });
+        map.current = mp;
+        // The box can change size after the map starts (grid layout, sidebar, rotation): keep the canvas filling it.
+        ro = new ResizeObserver(() => mp.resize());
+        ro.observe(el.current);
       })
       .catch(() => setFailed(true));
     return () => {
       cancelled = true;
+      ro?.disconnect();
+      map.current?.remove();
+      map.current = null;
+      vanMarks.current.clear();
+      stopMarks.current = [];
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {
-    draw();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [points, vans, path, color]);
-
-  function draw() {
-    const m = map.current;
-    const g = (window as unknown as { google?: { maps: G } }).google?.maps;
-    if (!m || !g) return;
-    for (const l of layers.current) l.setMap(null);
-    layers.current = [];
+    const mp = map.current;
+    const maplibre = m.current;
+    if (!ready || !mp || !maplibre) return;
     const placed = points.filter((p) => p.lat != null && p.lng != null);
-    const bounds = new g.LatLngBounds();
-    placed.forEach((p) => {
-      const pos = { lat: p.lat!, lng: p.lng! };
-      bounds.extend(pos);
-      layers.current.push(
-        new g.Marker({
-          map: m,
-          position: pos,
-          title: p.title ?? p.label,
-          label: { text: p.label, color: p.state === "school" || p.state === "done" || p.state === "next" ? "#ffffff" : "#1c1c1a", fontSize: "11px", fontWeight: "600" },
-          icon: { path: g.SymbolPath.CIRCLE, scale: 11, fillColor: p.state === "next" ? color : fill[p.state] ?? "#ffffff", fillOpacity: 1, strokeColor: "#1c1c1a", strokeWeight: 1 },
-        }),
-      );
-    });
-    if (path && placed.length > 1) {
-      layers.current.push(new g.Polyline({ map: m, path: placed.map((p) => ({ lat: p.lat!, lng: p.lng! })), strokeColor: color, strokeOpacity: 0.9, strokeWeight: 4 }));
+
+    for (const mk of stopMarks.current) mk.remove();
+    stopMarks.current = placed.map((p) => new maplibre.Marker({ element: stopEl(p, color) }).setLngLat([p.lng!, p.lat!]).addTo(mp));
+
+    const seen = new Set<string>();
+    for (const v of vans) {
+      seen.add(v.id);
+      const old = vanMarks.current.get(v.id);
+      if (old) {
+        old.setLngLat([v.lng, v.lat]);
+        const e = old.getElement();
+        e.style.background = v.color ?? vanFill[v.tone];
+      } else {
+        vanMarks.current.set(v.id, new maplibre.Marker({ element: vanEl(v) }).setLngLat([v.lng, v.lat]).addTo(mp));
+      }
     }
-    vans.forEach((v) => {
-      bounds.extend({ lat: v.lat, lng: v.lng });
-      layers.current.push(
-        new g.Marker({
-          map: m,
-          position: { lat: v.lat, lng: v.lng },
-          title: v.label,
-          zIndex: 1000,
-          label: { text: v.label.replace(/^Van\s*/i, "V"), color: "#ffffff", fontSize: "10px", fontWeight: "700" },
-          icon: { path: g.SymbolPath.CIRCLE, scale: 13, fillColor: v.color ?? vanFill[v.tone], fillOpacity: 1, strokeColor: "#ffffff", strokeWeight: 2 },
-        }),
-      );
+    for (const [id, mk] of vanMarks.current) {
+      if (!seen.has(id)) {
+        mk.remove();
+        vanMarks.current.delete(id);
+      }
+    }
+
+    (mp.getSource("route") as GeoJSONSource | undefined)?.setData({
+      type: "FeatureCollection",
+      features: path && placed.length > 1 ? [{ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: placed.map((p) => [p.lng!, p.lat!]) } }] : [],
     });
-    if (!fitted.current && !bounds.isEmpty()) {
-      m.fitBounds(bounds, 48);
-      if (placed.length + vans.length === 1) m.setZoom(14);
+    if (mp.getLayer("route")) mp.setPaintProperty("route", "line-color", cssColor(color));
+
+    const all = [...placed.map((p) => [p.lng!, p.lat!] as [number, number]), ...vans.map((v) => [v.lng, v.lat] as [number, number])];
+    if (!fitted.current && all.length) {
+      if (all.length === 1) mp.jumpTo({ center: all[0], zoom: 14 });
+      else {
+        const b = new maplibre.LngLatBounds(all[0], all[0]);
+        for (const c of all) b.extend(c);
+        mp.fitBounds(b, { padding: 48, maxZoom: 15, duration: 0 });
+      }
       fitted.current = true;
     }
-  }
+  }, [ready, points, vans, path, color]);
 
   if (failed) return <DrawnGeoMap points={points} vans={vans} path={path} color={color} className={className} />;
-  return <div ref={el} className={cn("bg-[#eef0ec]", className)} />;
+  return <div ref={el} className={cn("relative overflow-hidden bg-[#eef0ec]", className)} />;
 }

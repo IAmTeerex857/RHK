@@ -6,12 +6,19 @@
  */
 
 import { randomBytes } from "node:crypto";
+import { refresh } from "next/cache";
 import { APP_LABEL, APP_URL, ROLE_APP, type Role } from "./env";
 import { declineEmail, feeRequestEmail, receiptEmail, sendEmail, setPasswordEmail } from "./email";
 import { money } from "./format";
 import { sendBillEmails } from "./bills";
 import { requireSession, serviceClient } from "./server";
 import type { Result } from "./actions";
+
+/** Success: reload the page data on the screen that called the action, so lists update without a manual reload. */
+function done<T>(r: T): T {
+  refresh();
+  return r;
+}
 
 const err = (e: unknown): { ok: false; message: string } => ({ ok: false, message: e instanceof Error ? e.message : "Something went wrong." });
 const clean = (s: unknown) => String(s ?? "").trim();
@@ -60,7 +67,7 @@ export async function createStaff(input: { name: string; email: string; phone?: 
     if (!emailOk(email)) return { ok: false, message: "Enter a valid email." };
     const id = await makeAccount(input.role, name, email, clean(input.phone));
     await sendPasswordEmail(id, "invite");
-    return { ok: true, id };
+    return done({ ok: true, id });
   } catch (e) {
     return err(e);
   }
@@ -84,7 +91,7 @@ export async function createDriver(input: { name: string; email: string; phone: 
     });
     if (error) throw new Error("We couldn't save the driver.");
     await sendPasswordEmail(id, "invite");
-    return { ok: true, id };
+    return done({ ok: true, id });
   } catch (e) {
     return err(e);
   }
@@ -99,7 +106,7 @@ export async function sendPasswordLink(profileId: string, kind: "invite" | "rese
     if (!p) return { ok: false, message: "No such person." };
     if ((p.role === "owner" || p.role === "staff") && session.role !== "owner") return { ok: false, message: "Only an owner can reset an office password." };
     await sendPasswordEmail(profileId, kind);
-    return { ok: true };
+    return done({ ok: true });
   } catch (e) {
     return err(e);
   }
@@ -119,7 +126,7 @@ export async function setActive(profileId: string, active: boolean): Promise<Res
     }
     await svc.from("profiles").update({ active }).eq("id", profileId);
     if (!active) await svc.from("verified_sessions").delete().eq("user_id", profileId);
-    return { ok: true };
+    return done({ ok: true });
   } catch (e) {
     return err(e);
   }
@@ -136,7 +143,7 @@ export async function setOfficeRole(profileId: string, role: "owner" | "staff"):
     const { data: p } = await svc.from("profiles").select("role").eq("id", profileId).single();
     if (!p || !["owner", "staff"].includes(p.role)) return { ok: false, message: "Only office accounts have these roles." };
     await svc.from("profiles").update({ role }).eq("id", profileId);
-    return { ok: true };
+    return done({ ok: true });
   } catch (e) {
     return err(e);
   }
@@ -151,7 +158,7 @@ export async function updateEmail(profileId: string, emailRaw: string): Promise<
     const { error } = await svc.auth.admin.updateUserById(profileId, { email, email_confirm: true });
     if (error) return { ok: false, message: error.message.includes("already") ? "Another account uses that email." : "We couldn't change the email." };
     await svc.from("profiles").update({ email }).eq("id", profileId);
-    return { ok: true };
+    return done({ ok: true });
   } catch (e) {
     return err(e);
   }
@@ -213,7 +220,7 @@ export async function createFamily(input: {
       await svc.from("families").delete().eq("id", fam.id);
       throw e;
     }
-    return { ok: true, id: fam.id };
+    return done({ ok: true, id: fam.id });
   } catch (e) {
     return err(e);
   }
@@ -223,7 +230,7 @@ export async function addGuardian(familyId: string, g: GuardianInput): Promise<R
   try {
     await requireSession(["owner", "staff"]);
     const id = await addGuardianTo(familyId, g, false, true);
-    return { ok: true, id };
+    return done({ ok: true, id });
   } catch (e) {
     return err(e);
   }
@@ -238,7 +245,7 @@ export async function removeGuardian(familyId: string, profileId: string): Promi
     await svc.from("family_members").delete().eq("family_id", familyId).eq("profile_id", profileId);
     const { count: left } = await svc.from("family_members").select("profile_id", { count: "exact", head: true }).eq("profile_id", profileId);
     if (!left) await svc.from("profiles").update({ active: false }).eq("id", profileId);
-    return { ok: true };
+    return done({ ok: true });
   } catch (e) {
     return err(e);
   }
@@ -259,7 +266,7 @@ export async function confirmRoute(applicationId: string, routeId: string | null
     if (error) return { ok: false, message: "We couldn't update the application." };
     const { data: s } = await sb.from("settings").select("fee_application").eq("id", 1).single();
     await sendEmail(feeRequestEmail(a.parent_email, a.parent_name, a.child_name.split(" ")[0], `${APP_URL.parents}/fee/${token}`, money(Number(s?.fee_application ?? 25), true)));
-    return { ok: true };
+    return done({ ok: true });
   } catch (e) {
     return err(e);
   }
@@ -273,7 +280,7 @@ export async function resendFeeLink(applicationId: string): Promise<Result> {
     const { data: s } = await sb.from("settings").select("fee_application").eq("id", 1).single();
     await sendEmail(feeRequestEmail(a.parent_email, a.parent_name, a.child_name.split(" ")[0], `${APP_URL.parents}/fee/${a.fee_token}`, money(Number(s?.fee_application ?? 25), true)));
     await sb.from("applications").update({ fee_requested_at: new Date().toISOString() }).eq("id", applicationId);
-    return { ok: true };
+    return done({ ok: true });
   } catch (e) {
     return err(e);
   }
@@ -289,7 +296,7 @@ export async function markFeePaid(applicationId: string, method: "zelle" | "cash
     const { error } = await sb.from("payments").insert({ application_id: applicationId, method, amount: Number(s?.fee_application ?? 25), reference: clean(reference), recorded_by: session.userId });
     if (error) return { ok: false, message: "We couldn't record the payment." };
     await sb.from("applications").update({ status: "fee_paid", fee_paid_at: new Date().toISOString(), fee_method: method }).eq("id", applicationId);
-    return { ok: true };
+    return done({ ok: true });
   } catch (e) {
     return err(e);
   }
@@ -303,7 +310,7 @@ export async function declineApplication(applicationId: string, reason: string):
     const { error } = await sb.from("applications").update({ status: "declined", decline_reason: clean(reason) }).eq("id", applicationId);
     if (error || !a) return { ok: false, message: "We couldn't update the application." };
     await sendEmail(declineEmail(a.parent_email, a.parent_name, a.child_name.split(" ")[0], clean(reason)));
-    return { ok: true };
+    return done({ ok: true });
   } catch (e) {
     return err(e);
   }
@@ -389,7 +396,7 @@ export async function approveApplication(
       await svc.from("child_prices").upsert({ child_id: child.id, price: input.price, note: clean(input.priceNote) });
     }
     await svc.from("applications").update({ status: "approved", family_id: familyId, child_id: child.id }).eq("id", applicationId);
-    return { ok: true, id: familyId };
+    return done({ ok: true, id: familyId });
   } catch (e) {
     return err(e);
   }
@@ -401,7 +408,7 @@ export async function approveApplication(
 export async function emailBills(invoiceIds: string[], reminder?: "before" | "due" | "overdue"): Promise<Result<{ sent: number }>> {
   try {
     const { sb, session } = await requireSession(["owner"]);
-    return { ok: true, data: { sent: await sendBillEmails(sb, invoiceIds, reminder, session.userId) } };
+    return done({ ok: true, data: { sent: await sendBillEmails(sb, invoiceIds, reminder, session.userId) } });
   } catch (e) {
     return err(e);
   }
@@ -416,7 +423,7 @@ export async function generateBillsNow(cadence: "weekly" | "monthly", start: str
     if (error) return { ok: false, message: error.message };
     const { data: fresh } = await sb.from("invoices").select("id").gte("created_at", before);
     await sendBillEmails(sb, (fresh ?? []).map((r) => r.id as string), undefined, session.userId);
-    return { ok: true, data: { made: Number(data ?? 0) } };
+    return done({ ok: true, data: { made: Number(data ?? 0) } });
   } catch (e) {
     return err(e);
   }
@@ -504,7 +511,7 @@ export async function importFamilies(rows: ImportRow[], invite: boolean): Promis
         failed.push({ row: line, reason: e instanceof Error ? e.message : "Couldn't import" });
       }
     }
-    return { ok: true, data: { families, children, failed } };
+    return done({ ok: true, data: { families, children, failed } });
   } catch (e) {
     return err(e);
   }
@@ -571,7 +578,7 @@ export async function saveRouteStops(routeId: string, stops: StopInput[]): Promi
         if (error) return { ok: false, message: "We couldn't save who rides from a stop." };
       }
     }
-    return { ok: true };
+    return done({ ok: true });
   } catch (e) {
     return err(e);
   }
@@ -595,7 +602,7 @@ export async function recordPayment(invoiceId: string, method: "zelle" | "cash_a
     for (const g of await guardiansOf(inv.family_id)) {
       await sendEmail(receiptEmail(g.email, g.name, money(amount), label, inv.number, inv.period_label, money(Math.max(0, Number(after?.total ?? 0) - Number(after?.paid ?? 0))), s?.business_name ?? "", s?.address ?? ""));
     }
-    return { ok: true };
+    return done({ ok: true });
   } catch (e) {
     return err(e);
   }
@@ -617,7 +624,7 @@ export async function sendAnnouncement(title: string, body: string, kind: string
     for (const r of (rec ?? []) as unknown as { profiles: { name: string; email: string } | null }[]) {
       if (r.profiles?.email) await sendEmail(announcementEmail(r.profiles.email, r.profiles.name, clean(title), clean(body)));
     }
-    return { ok: true, data: { reach: (data as { reach: number }).reach } };
+    return done({ ok: true, data: { reach: (data as { reach: number }).reach } });
   } catch (e) {
     return err(e);
   }

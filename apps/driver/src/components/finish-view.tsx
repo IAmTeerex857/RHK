@@ -237,7 +237,7 @@ function Summary({ runId }: { runId: string }) {
   const next = run.runs.find((x) => x.status === "not_started");
   return (
     <div className="mx-auto max-w-md pt-10">
-      <div className="rounded-[24px] bg-bus-400 p-6 text-[#1d1a2f]">
+      <div className="rounded-[24px] bg-bus-card p-6 text-[#1d1a2f]">
         <span className="grid size-12 place-items-center rounded-full bg-[#1d1a2f] text-white">
           <Check className="size-6 stroke-[2.5]" />
         </span>

@@ -1,16 +1,17 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Crown, GraduationCap, KeyRound, MoreHorizontal, Plus, ShieldCheck, UserCog, UserMinus, UserPlus } from "lucide-react";
+import { Crown, GraduationCap, KeyRound, LogOut, Mail, MoreHorizontal, Plus, UserCog, UserMinus, UserPlus } from "lucide-react";
 import { fmtWhen } from "@rhk/data";
 import { useData } from "@rhk/data/context";
 import { save, upsert } from "@rhk/data/actions";
-import { changePassword } from "@rhk/data/auth-actions";
+import { changePassword, signOut } from "@rhk/data/auth-actions";
 import { createStaff, sendPasswordLink, setActive, setOfficeRole } from "@rhk/data/office-actions";
+import { Group, Item } from "@rhk/ui/components/account";
 import { Avatar } from "@rhk/ui/components/avatar";
 import { Badge } from "@rhk/ui/components/badge";
 import { Button } from "@rhk/ui/components/button";
-import { Card, CardHeader, Row } from "@rhk/ui/components/card";
+import { Card, CardHeader } from "@rhk/ui/components/card";
 import { IconButton, Menu, Switch } from "@rhk/ui/components/controls";
 import { Dialog } from "@rhk/ui/components/dialog";
 import { Field } from "@rhk/ui/components/field";
@@ -36,7 +37,7 @@ const PREFS = [
 
 export function SettingsView() {
   const d = useData();
-  const [tab, setTab] = useState<"team" | "business" | "training" | "notifications" | "security">("team");
+  const [tab, setTab] = useState<"team" | "business" | "training" | "notifications" | "account">("team");
   const [invite, setInvite] = useState(false);
   const [role, setRole] = useState<"owner" | "staff">("staff");
   const [inv, setInv] = useState({ name: "", email: "" });
@@ -46,6 +47,10 @@ export function SettingsView() {
   const [busy, setBusy] = useState(false);
   const [biz, setBiz] = useState(d.settings);
   const [prefs, setPrefs] = useState<Record<string, boolean>>({});
+  useEffect(() => {
+    // The account menu links here as ?tab=account.
+    if (new URLSearchParams(window.location.search).get("tab") === "account") setTab("account");
+  }, []);
   useEffect(() => {
     // Preferences load lazily (only this page needs them).
     import("@rhk/data/browser").then(({ browserClient }) =>
@@ -90,7 +95,7 @@ export function SettingsView() {
 
   return (
     <>
-      <PageHeader title="Settings" description="Your team, business details, training, notifications and sign-in." />
+      <PageHeader title="Settings" />
       <Tabs
         className="mb-5"
         value={tab}
@@ -100,7 +105,7 @@ export function SettingsView() {
           { value: "business", label: "Business" },
           { value: "training", label: "Training", count: d.courses.length },
           { value: "notifications", label: "Notifications" },
-          { value: "security", label: "Security" },
+          { value: "account", label: "Your account" },
         ]}
       />
       {tab === "team" ? (
@@ -243,7 +248,8 @@ export function SettingsView() {
           <CardHeader title="Tell me when" subtitle="Alerts show in the bell at the top of the office app. Safety alerts can't be turned off." />
           <div className="mt-5 flex flex-col gap-5">
             <Switch checked onChange={() => {}} disabled label="Emergencies and incidents" description="Always on" />
-            <Switch checked onChange={() => {}} disabled label="A driver's location stops during a run" description="Always on. Sent when a van's position hasn't updated for 3 minutes, for example if the driver closed the app or the phone died." />
+            <Switch checked onChange={() => {}} disabled label="A driver leaves the app during a run" description="Always on. Sent 30 seconds after the driver app is closed, put in the background or the phone is locked." />
+            <Switch checked onChange={() => {}} disabled label="A driver's location stops during a run" description="Always on. Sent when a van's position hasn't updated for 3 minutes, for example if the phone died." />
             <Switch checked onChange={() => {}} disabled label="No approved adult at a drop-off" description="Always on" />
             {PREFS.map((p) => (
               <Switch key={p.key} checked={prefs[p.key] ?? true} onChange={(v) => setPref(p.key, v)} label={p.label} />
@@ -251,23 +257,21 @@ export function SettingsView() {
           </div>
         </Card>
       ) : (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-          <Card>
-            <CardHeader title="Sign-in" icon={<ShieldCheck className="size-4" />} />
-            <div className="mt-3">
-              <Row label="Method" value="Password + emailed code, every time" />
-              <Row label="Office sessions" value="12 hours" />
-              <Row label="Parent and driver sessions" value="30 days" />
-              <Row label="Codes expire after" value="10 minutes" />
+        <div className="flex max-w-[640px] flex-col gap-6">
+          <Group>
+            <div className="flex items-center gap-3 px-4 py-4">
+              <Avatar seed={d.me.id} name={d.me.name} photo={d.me.photo} size={48} />
+              <div className="min-w-0">
+                <p className="truncate text-[16px] font-medium">{d.me.name}</p>
+                <p className="truncate text-[14px] text-ink-muted">{d.owner ? "Owner" : "Staff"}</p>
+              </div>
             </div>
-          </Card>
-          <Card>
-            <CardHeader title="Your password" icon={<KeyRound className="size-4" />} />
-            <p className="mt-3 text-[14px] text-ink-muted">Change it any time while you&apos;re signed in. Forgot it? Another owner can send you a reset link from Team.</p>
-            <Button variant="ink" size="sm" className="mt-4" icon={<KeyRound className="size-4" />} onClick={() => setPwOpen(true)}>
-              Change password
-            </Button>
-          </Card>
+            <Item icon={<Mail />} label="Email" value={d.me.email} />
+          </Group>
+          <Group footer={d.owner ? undefined : "Forgot your password? An owner can send you a reset link."}>
+            <Item icon={<KeyRound />} label="Change password" onClick={() => setPwOpen(true)} />
+            <Item icon={<LogOut />} label="Sign out" tone="bad" onClick={() => void signOut()} />
+          </Group>
         </div>
       )}
 
