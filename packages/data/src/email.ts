@@ -1,10 +1,12 @@
 /*
- * App email. Sent through AgentMail (rushhourkids@agentmail.to) until the business domain is verified
- * in Resend; then only `deliver` changes. Server-only.
+ * App email, sent through Resend from the business domain. Replies go to the office email saved in
+ * admin settings. Server-only.
  */
 
-const API = "https://api.agentmail.to/v0";
-const FROM_INBOX = process.env.MAIL_FROM_INBOX ?? "rushhourkids@agentmail.to";
+import { serviceClient } from "./server";
+
+const API = "https://api.resend.com/emails";
+const FROM = "Rush Hour Kids <hello@rushhourkidstransportation.com>";
 const OFFICE_PHONE = "(404) 427-6780";
 const OFFICE_TEL = "tel:+14044276780";
 const ADDRESS = "3379 GA-5 Ste h, Douglasville, GA 30135";
@@ -12,22 +14,45 @@ const LOGO = `${process.env.NEXT_PUBLIC_PARENTS_URL ?? "https://rhk-parents.verc
 
 export type Email = { to: string | string[]; subject: string; text: string; html: string; replyTo?: string };
 
+let office: { email: string; until: number } | null = null;
+
+/** The office email from settings, kept for a minute so a batch of bills doesn't ask each time. */
+async function officeEmail(): Promise<string> {
+  if (office && office.until > Date.now()) return office.email;
+  try {
+    const { data } = await serviceClient().from("settings").select("office_email").eq("id", 1).single();
+    office = { email: String(data?.office_email ?? "").trim(), until: Date.now() + 60_000 };
+    return office.email;
+  } catch {
+    return ""; // Still send: a missing reply address must not stop a sign-in code.
+  }
+}
+
 async function deliver(mail: Email) {
-  const key = process.env.AGENTMAIL_API_KEY;
-  if (!key) throw new Error("Email is not set up (AGENTMAIL_API_KEY missing).");
-  const res = await fetch(`${API}/inboxes/${encodeURIComponent(FROM_INBOX)}/messages/send`, {
-    method: "POST",
-    headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-    body: JSON.stringify({
-      to: Array.isArray(mail.to) ? mail.to : [mail.to],
-      subject: mail.subject,
-      text: mail.text,
-      html: mail.html,
-      ...(mail.replyTo ? { reply_to: mail.replyTo } : {}),
-    }),
-    cache: "no-store",
+  const key = process.env.RESEND_API_KEY;
+  if (!key) throw new Error("Email is not set up (RESEND_API_KEY missing).");
+  const replyTo = mail.replyTo || (await officeEmail());
+  const body = JSON.stringify({
+    from: FROM,
+    to: Array.isArray(mail.to) ? mail.to : [mail.to],
+    subject: mail.subject,
+    text: mail.text,
+    html: mail.html,
+    ...(replyTo ? { reply_to: replyTo } : {}),
   });
-  if (!res.ok) throw new Error(`Email failed (${res.status}): ${(await res.text()).slice(0, 200)}`);
+  // Resend limits sends per second: bills and announcements go out in a loop, so wait and try again.
+  for (let attempt = 1; ; attempt++) {
+    const res = await fetch(API, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      body,
+      cache: "no-store",
+    });
+    if (res.ok) return;
+    const why = (await res.text()).slice(0, 200);
+    if (res.status !== 429 || attempt === 4 || why.includes("quota")) throw new Error(`Email failed (${res.status}): ${why}`);
+    await new Promise((r) => setTimeout(r, 1000 * Math.min(5, Number(res.headers.get("retry-after")) || attempt)));
+  }
 }
 
 export async function sendEmail(mail: Email) {

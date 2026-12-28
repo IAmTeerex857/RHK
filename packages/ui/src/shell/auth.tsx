@@ -209,8 +209,8 @@ export function SignIn({
     try {
       const r = await actions.code(value);
       if (r.ok) {
+        // The action set new cookies, which already clears the router's cache: a refresh would load everything again.
         router.replace(next && next.startsWith("/") && !next.startsWith("//") ? next : home);
-        router.refresh();
         return;
       }
       setCode("");
@@ -441,7 +441,6 @@ export function SetPassword({
       const r = await action(token, pw);
       if (r.ok) {
         router.replace(home);
-        router.refresh();
         return;
       }
       if (r.kind === "expired") return setExpired(true);

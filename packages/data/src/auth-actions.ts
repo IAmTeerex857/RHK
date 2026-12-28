@@ -88,9 +88,12 @@ export async function verifySignInCode(codeRaw: string): Promise<AuthResult> {
     return fail("wrong", "That code isn't right. Check the latest email and try again.");
   }
 
-  await svc.from("auth_codes").update({ used_at: new Date().toISOString() }).eq("id", row.id);
-  await svc.from("verified_sessions").upsert({ session_id: s.sessionId, user_id: s.userId, verified_at: new Date().toISOString() });
-  await svc.from("profiles").update({ last_active_at: new Date().toISOString() }).eq("id", s.userId);
+  const now = new Date().toISOString();
+  await Promise.all([
+    svc.from("auth_codes").update({ used_at: now }).eq("id", row.id),
+    svc.from("verified_sessions").upsert({ session_id: s.sessionId, user_id: s.userId, verified_at: now }),
+    svc.from("profiles").update({ last_active_at: now }).eq("id", s.userId),
+  ]);
   const { error } = await sb.auth.refreshSession();
   if (error) return fail("error", "Something went wrong. Sign in again.");
   (await cookies()).set(VERIFIED_COOKIE, "1", { httpOnly: true, sameSite: "lax", secure: process.env.NODE_ENV === "production", path: "/", maxAge: 60 * 60 * 24 * 31 });

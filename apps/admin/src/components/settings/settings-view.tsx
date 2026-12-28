@@ -175,7 +175,7 @@ export function SettingsView() {
               <Field label="Business name" disabled={!d.owner} value={biz.businessName} onChange={(e) => setBiz((x) => ({ ...x, businessName: e.target.value }))} />
               <Field label="Address" disabled={!d.owner} value={biz.address} onChange={(e) => setBiz((x) => ({ ...x, address: e.target.value }))} />
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <Field label="Office email" type="email" hint="Website messages go here" disabled={!d.owner} value={biz.officeEmail} onChange={(e) => setBiz((x) => ({ ...x, officeEmail: e.target.value }))} />
+                <Field label="Office email" type="email" hint="Website messages and email replies go here" disabled={!d.owner} value={biz.officeEmail} onChange={(e) => setBiz((x) => ({ ...x, officeEmail: e.target.value }))} />
                 <Field label="Office phone" disabled={!d.owner} value={biz.officePhone} onChange={(e) => setBiz((x) => ({ ...x, officePhone: e.target.value }))} />
               </div>
               {d.owner ? (

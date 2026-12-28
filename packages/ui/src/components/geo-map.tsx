@@ -13,7 +13,6 @@ import type { GeoJSONSource, Map as MlMap, Marker as MlMarker } from "maplibre-g
 import "maplibre-gl/dist/maplibre-gl.css";
 import { cn } from "../lib/cn";
 
-const MAPLIBRE = "6.20.0";
 const STYLE = "https://tiles.openfreemap.org/styles/positron";
 
 export type GeoPoint = { id: string; lat: number | null; lng: number | null; label: string; state: MapStop["state"]; title?: string };
@@ -86,8 +85,8 @@ let lib: Promise<Lib> | null = null;
 
 function loadLib(): Promise<Lib> {
   lib ??= import("maplibre-gl").then((m) => {
-    // The worker can't be found next to a bundled chunk, so it loads from the same pinned version on a CDN.
-    m.setWorkerUrl(`https://cdn.jsdelivr.net/npm/maplibre-gl@${MAPLIBRE}/dist/maplibre-gl-worker.mjs`);
+    // The library can't find its worker next to a bundled chunk, so the build ships the file with the app.
+    m.setWorkerUrl(new URL("maplibre-gl/dist/maplibre-gl-worker.mjs", import.meta.url).href);
     return m;
   });
   return lib;
@@ -103,7 +102,7 @@ function cssColor(c: string) {
   return getComputedStyle(document.documentElement).getPropertyValue(m[1]).trim() || "#3b6fd6";
 }
 
-function stopEl(p: GeoPoint, color: string) {
+function stopEl(p: GeoPoint, color: string, named: boolean) {
   const el = document.createElement("div");
   const dark = p.state === "school" || p.state === "done" || p.state === "next";
   el.title = p.title ?? p.label;
@@ -120,6 +119,24 @@ function stopEl(p: GeoPoint, color: string) {
     border: "1.5px solid #1c1c1a",
     boxShadow: "0 1px 2px rgb(0 0 0 / 0.2)",
   });
+  if (named && p.title) {
+    const name = document.createElement("span");
+    name.textContent = p.title;
+    Object.assign(name.style, {
+      position: "absolute",
+      left: "calc(100% + 6px)",
+      top: "50%",
+      transform: "translateY(-50%)",
+      padding: "4px 7px",
+      borderRadius: "7px",
+      font: "500 12px/1.2 var(--font-sans, system-ui)",
+      whiteSpace: "nowrap",
+      color: "#1c1c1a",
+      background: "#ffffff",
+      boxShadow: "0 1px 3px rgb(0 0 0 / 0.2)",
+    });
+    el.append(name);
+  }
   return el;
 }
 
@@ -143,7 +160,7 @@ function vanEl(v: GeoVan) {
   return el;
 }
 
-function StreetMap({ points, vans = [], path, color = "#3b6fd6", className }: Props) {
+function StreetMap({ points, vans = [], path, color = "#3b6fd6", labels = false, className }: Props) {
   const el = useRef<HTMLDivElement>(null);
   const map = useRef<MlMap | null>(null);
   const m = useRef<Lib | null>(null);
@@ -202,7 +219,7 @@ function StreetMap({ points, vans = [], path, color = "#3b6fd6", className }: Pr
     const placed = points.filter((p) => p.lat != null && p.lng != null);
 
     for (const mk of stopMarks.current) mk.remove();
-    stopMarks.current = placed.map((p) => new maplibre.Marker({ element: stopEl(p, color) }).setLngLat([p.lng!, p.lat!]).addTo(mp));
+    stopMarks.current = placed.map((p) => new maplibre.Marker({ element: stopEl(p, color, labels) }).setLngLat([p.lng!, p.lat!]).addTo(mp));
 
     const seen = new Set<string>();
     for (const v of vans) {
@@ -239,8 +256,14 @@ function StreetMap({ points, vans = [], path, color = "#3b6fd6", className }: Pr
       }
       fitted.current = true;
     }
-  }, [ready, points, vans, path, color]);
+  }, [ready, points, vans, path, color, labels]);
 
-  if (failed) return <DrawnGeoMap points={points} vans={vans} path={path} color={color} className={className} />;
-  return <div ref={el} className={cn("relative overflow-hidden bg-[#eef0ec]", className)} />;
+  if (failed) return <DrawnGeoMap points={points} vans={vans} path={path} color={color} labels={labels} className={className} />;
+  // MapLibre's stylesheet sets position: relative on its own box, which beats Tailwind's classes. The
+  // outer box takes the caller's size and position; the inline style keeps the map filling it.
+  return (
+    <div className={cn("relative overflow-hidden bg-[#eef0ec]", className)}>
+      <div ref={el} style={{ position: "absolute", inset: 0 }} />
+    </div>
+  );
 }

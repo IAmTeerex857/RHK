@@ -370,6 +370,7 @@ function SideLink({ item, active, collapsed, large, sub }: { item: NavItem; acti
   return (
     <Link
       href={item.href}
+      prefetch
       aria-current={active ? "page" : undefined}
       title={collapsed ? item.label + (item.key ? `  ·  G then ${item.key.toUpperCase()}` : "") : undefined}
       className={cn(
@@ -508,6 +509,7 @@ function TabBar({ tabs, fab, pathname }: { tabs: NavItem[]; fab?: ShellProps["fa
             <Link
               key={t.href}
               href={t.href}
+              prefetch
               aria-current={on ? "page" : undefined}
               aria-label={t.label}
               className={cn("relative flex h-12 items-center justify-center rounded-full", on ? "px-4" : "w-12 md:w-auto md:px-4")}

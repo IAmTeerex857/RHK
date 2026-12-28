@@ -7,12 +7,15 @@ import { ParentFrame } from "@/components/frame";
 const LIVE = ["runs", "run_children", "run_stops", "messages", "conversations", "notifications", "absences", "change_requests", "invoices", "payments", "approved_adults", "children"];
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
-  const snapshot = await loadSnapshot([
-    "drivers", "vans", "schools", "families", "children", "routes", "runs", "invoices", "payments",
-    "changeRequests", "absences", "conversations", "announcements", "programs",
-  ]);
   const sb = await serverClient();
-  const [progress, history] = await Promise.all([sb.rpc("my_ride_progress"), sb.rpc("my_ride_history")]);
+  const [snapshot, progress, history] = await Promise.all([
+    loadSnapshot([
+      "drivers", "vans", "schools", "families", "children", "routes", "runs", "invoices", "payments",
+      "changeRequests", "absences", "conversations", "announcements", "programs",
+    ]),
+    sb.rpc("my_ride_progress"),
+    sb.rpc("my_ride_history"),
+  ]);
   return (
     <DataProvider snapshot={snapshot} live={LIVE}>
       <FamilyProvider progress={(progress.data ?? []) as Progress[]} history={(history.data ?? []) as HistoryRow[]}>

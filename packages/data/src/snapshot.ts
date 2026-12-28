@@ -193,9 +193,15 @@ export async function loadSnapshot(parts: Part[], opts: { prepareToday?: boolean
   const session = await getSession(sb);
   if (!session?.codeOk) throw new Error("Not signed in");
   const meId = session.userId;
-  if (opts.prepareToday) await sb.rpc("prepare_today");
-
   const q = queries(sb, meId);
+  if (opts.prepareToday) {
+    // Today's runs are made on first look. Only the runs query has to wait for that.
+    const runs = q.runs;
+    q.runs = async () => {
+      await sb.rpc("prepare_today");
+      return runs();
+    };
+  }
   const [meRes, settingsRes, noticesRes, ...rest] = await Promise.all([
     sb.from("profiles").select("*").eq("id", meId).single(),
     sb.from("settings").select("*").eq("id", 1).maybeSingle(),

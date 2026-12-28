@@ -147,8 +147,9 @@ export function LiveView() {
                   : []),
               ]}
             />
-            <div className="absolute right-3 top-3 flex flex-col gap-1.5">
+            <div className="absolute left-3 top-3 flex flex-col gap-1.5">
               <Menu
+                align="start"
                 trigger={({ toggle }) => (
                   <IconButton label="Map layers" size="sm" onClick={toggle}>
                     <Layers className="size-4" />
