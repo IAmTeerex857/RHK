@@ -7,7 +7,7 @@
 
 import { createContext, useContext, useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import { browserClient } from "./browser";
+import { openChannel } from "./browser";
 import type { Snapshot } from "./snapshot";
 import type { ID } from "./types";
 
@@ -75,22 +75,23 @@ export function useLiveRefresh(tables: string[]) {
   const key = tables.join(",");
   useEffect(() => {
     if (!key) return;
-    const sb = browserClient();
     const refresh = () => {
       if (timer.current) clearTimeout(timer.current);
       timer.current = setTimeout(() => {
         if (document.visibilityState === "visible") start(() => router.refresh());
       }, 600);
     };
-    const channel = sb.channel(`rhk-live-${Math.random().toString(36).slice(2)}`);
-    for (const t of key.split(",")) channel.on("postgres_changes", { event: "*", schema: "public", table: t }, refresh);
-    channel.subscribe();
+    // Every table here must be in the supabase_realtime publication: one that isn't stops the whole channel.
+    const close = openChannel("rhk-live", (channel) => {
+      for (const t of key.split(",")) channel.on("postgres_changes", { event: "*", schema: "public", table: t }, refresh);
+      return channel;
+    });
     const onShow = () => document.visibilityState === "visible" && start(() => router.refresh());
     document.addEventListener("visibilitychange", onShow);
     return () => {
       document.removeEventListener("visibilitychange", onShow);
       if (timer.current) clearTimeout(timer.current);
-      sb.removeChannel(channel);
+      close();
     };
   }, [key, router]);
 }
@@ -123,17 +124,12 @@ export function useVanPositions(runIds: string[]) {
   useEffect(() => {
     if (!key) return;
     const ids = new Set(key.split(","));
-    const sb = browserClient();
-    const ch = sb
-      .channel(`rhk-vans-${Math.random().toString(36).slice(2)}`)
-      .on("postgres_changes", { event: "INSERT", schema: "public", table: "van_locations" }, (payload) => {
+    return openChannel("rhk-vans", (channel) =>
+      channel.on("postgres_changes", { event: "INSERT", schema: "public", table: "van_locations" }, (payload) => {
         const row = payload.new as { run_id: string; lat: number; lng: number; heading: number | null; recorded_at: string };
         if (ids.has(row.run_id)) setPos((p) => ({ ...p, [row.run_id]: { lat: row.lat, lng: row.lng, heading: row.heading, at: row.recorded_at } }));
-      })
-      .subscribe();
-    return () => {
-      sb.removeChannel(ch);
-    };
+      }),
+    );
   }, [key]);
   return pos;
 }

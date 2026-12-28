@@ -1,7 +1,7 @@
 "use client";
 
 import { createBrowserClient } from "@supabase/ssr";
-import type { SupabaseClient } from "@supabase/supabase-js";
+import type { RealtimeChannel, SupabaseClient } from "@supabase/supabase-js";
 import { COOKIE_NAME, SUPABASE_KEY, SUPABASE_URL } from "./env";
 
 let client: SupabaseClient | null = null;
@@ -10,6 +10,27 @@ let client: SupabaseClient | null = null;
 export function browserClient(): SupabaseClient {
   client ??= createBrowserClient(SUPABASE_URL, SUPABASE_KEY, { cookieOptions: { name: COOKIE_NAME } });
   return client;
+}
+
+/**
+ * Open a live channel as the signed-in person; returns a function that closes it. The session has to
+ * be handed over before joining: a channel that joins without it is refused every change.
+ */
+export function openChannel(name: string, build: (channel: RealtimeChannel) => RealtimeChannel): () => void {
+  const sb = browserClient();
+  let channel: RealtimeChannel | null = null;
+  let closed = false;
+  void sb.realtime.setAuth().then(() => {
+    if (closed) return;
+    channel = build(sb.channel(`${name}-${Math.random().toString(36).slice(2)}`));
+    channel.subscribe((status, error) => {
+      if (status === "CHANNEL_ERROR") console.error(`live updates (${name}):`, error?.message ?? status);
+    });
+  });
+  return () => {
+    closed = true;
+    if (channel) void sb.removeChannel(channel);
+  };
 }
 
 /** Upload a photo to the private photos bucket. Returns the stored path. Images are shrunk first. */
