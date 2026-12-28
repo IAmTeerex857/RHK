@@ -36,6 +36,7 @@ export type Ride = {
   /** Our stop on this run: home or satellite stop (pickup in the morning, drop-off in the afternoon). */
   stop?: RouteStop;
   school?: RouteStop;
+  /** Stops left before ours, or null once the van has no more reason to come to it. */
   stopsBefore: number | null;
   state: "waiting" | "on" | "off" | "absent" | "held" | "mixed";
 };
@@ -58,6 +59,8 @@ export function useFamily() {
       const school = route.stops.find((s) => s.kind === "school" && s.childIds.some((id) => kidIds.has(id))) ?? route.stops.find((s) => s.kind === "school");
       const p = progress.find((x) => x.run_id === run.id && x.stop_id === stop?.id);
       const states = new Set(mine.map((c) => c.state));
+      // The van still has to come to our stop: to pick someone up in the morning, or bring someone home.
+      const coming = states.has("waiting") || (route.slot === "pm" && states.has("on"));
       return {
         run,
         route,
@@ -66,7 +69,7 @@ export function useFamily() {
         kids: mine.map((c) => d.getChild(c.childId)).filter((c): c is Child => Boolean(c)),
         stop,
         school,
-        stopsBefore: p ? p.stops_before : null,
+        stopsBefore: p && coming ? p.stops_before : null,
         state: states.size === 1 ? [...states][0] : "mixed",
       };
     })
