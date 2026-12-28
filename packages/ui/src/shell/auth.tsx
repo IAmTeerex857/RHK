@@ -10,7 +10,6 @@
 import { AnimatePresence, motion } from "motion/react";
 import { ArrowLeft, Check, Eye, EyeOff, KeyRound, Lock, LogOut, Mail, Phone, ShieldAlert, ShieldCheck, TimerOff } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "../components/button";
 import { CodeInput } from "../components/controls";
@@ -136,6 +135,15 @@ function PasswordField({ label, value, onChange, autoComplete, error }: { label:
 
 /* ------------------------------------------------------------------ sign in */
 
+/**
+ * Go into the app once signed in. A full page load asks the server for the data once; a router
+ * navigation from here asks twice. Only paths on this site are followed.
+ */
+function enter(next: string | null, home: string) {
+  const to = new URL(next?.startsWith("/") ? next : home, window.location.origin);
+  window.location.replace(to.origin === window.location.origin ? to.href : home);
+}
+
 type Step = "password" | "code" | "locked" | "wrong-app";
 
 export function SignIn({
@@ -155,7 +163,6 @@ export function SignIn({
   /** Set when a password was accepted but the code step isn't done (e.g. after a reload). */
   pendingEmail?: string;
 }) {
-  const router = useRouter();
   const q = useQuery();
   const reason = q.get("reason");
   const next = q.get("next");
@@ -209,8 +216,7 @@ export function SignIn({
     try {
       const r = await actions.code(value);
       if (r.ok) {
-        // The action set new cookies, which already clears the router's cache: a refresh would load everything again.
-        router.replace(next && next.startsWith("/") && !next.startsWith("//") ? next : home);
+        enter(next, home);
         return;
       }
       setCode("");
@@ -419,7 +425,6 @@ export function SetPassword({
   action: (token: string, password: string) => Promise<AuthResult>;
   home?: string;
 }) {
-  const router = useRouter();
   const q = useQuery();
   const reset = q.get("type") === "reset";
   const [pw, setPw] = useState("");
@@ -440,7 +445,7 @@ export function SetPassword({
     try {
       const r = await action(token, pw);
       if (r.ok) {
-        router.replace(home);
+        enter(null, home);
         return;
       }
       if (r.kind === "expired") return setExpired(true);
