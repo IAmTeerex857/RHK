@@ -8,7 +8,7 @@
  */
 
 import { AnimatePresence, motion } from "motion/react";
-import { ArrowLeft, Check, Eye, EyeOff, KeyRound, Lock, LogOut, Mail, Phone, ShieldAlert, ShieldCheck, TimerOff } from "lucide-react";
+import { ArrowLeft, Check, Eye, EyeOff, KeyRound, Lock, LogOut, Mail, Phone, ShieldAlert, TimerOff } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { Button } from "../components/button";
@@ -259,13 +259,10 @@ export function SignIn({
                 {busy ? "Checking…" : "Continue"}
               </Button>
             </form>
-            <div className="mt-5 flex flex-wrap items-center justify-between gap-3 text-[14px]">
+            <div className="mt-5 text-[14px]">
               <Link href="/forgot-password" className="text-ink-muted underline-offset-4 hover:text-ink hover:underline">
                 Forgot password?
               </Link>
-              <span className="flex items-center gap-1.5 text-ink-muted">
-                <ShieldCheck className="size-4" /> Code check every sign-in
-              </span>
             </div>
           </motion.div>
         ) : step === "code" ? (
